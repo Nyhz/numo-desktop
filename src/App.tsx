@@ -19,7 +19,7 @@ import { openDialog, useDialog } from "./ui/dialogs.ts";
 import { Btn, Dot, Toaster } from "./ui/kit.tsx";
 import { Logo } from "./ui/Logo.tsx";
 import { usePresence } from "./ui/motion.ts";
-import { togglePrivate, usePrivate } from "./ui/privacy.ts";
+import { expirePatternLock, togglePrivate, usePrivate } from "./ui/privacy.ts";
 import { Splash } from "./ui/Splash.tsx";
 
 type Nav = { href: string; label: string; icon: typeof LineChart; scoped?: boolean };
@@ -377,9 +377,17 @@ function Shell({ children }: { children: ReactNode }) {
     const onFocus = () => {
       syncOnFocus();
       updateOnFocus();
+      expirePatternLock();
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  // Pasadas 24 horas desde el tercer fallo del patrón, el modo privado se quita solo.
+  useEffect(() => {
+    expirePatternLock();
+    const id = setInterval(expirePatternLock, 60_000);
+    return () => clearInterval(id);
   }, []);
 
   // «N» abre una operación nueva desde cualquier pantalla; «P» pone o quita el modo privado.

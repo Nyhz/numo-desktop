@@ -1,3 +1,4 @@
+import { PatternDialog } from "./PatternDialog.tsx";
 import { Check, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { accountKey, isTxCsv, parseNumber, parseTxCsv, planImport, type ImportPlan, type ImportRow } from "../../shared/csv.ts";
@@ -689,6 +690,8 @@ export function Dialogs() {
       return <PriceDialog asset={dlg.asset} />;
     case "import":
       return <ImportDialog />;
+    case "pattern":
+      return <PatternDialog key={dlg.mode} mode={dlg.mode} thenHide={dlg.thenHide} />;
     case "restore":
       return <RestoreDialog />;
     case "property":

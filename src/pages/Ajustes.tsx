@@ -8,6 +8,7 @@ import { backend, checkUpdate, chooseSyncFolder, connectionStatus, deviceOf, isE
 import { saveText } from "../lib/export.ts";
 import { ago, dateBrief, num } from "../lib/format.ts";
 import { openDialog } from "../ui/dialogs.ts";
+import { usePattern } from "../ui/privacy.ts";
 import { Btn, toast } from "../ui/kit.tsx";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
@@ -16,6 +17,34 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
       <div className="wide px-5 py-4 font-semibold">{title}</div>
       {children}
     </section>
+  );
+}
+
+/** El patrón que pide quitar el modo privado. */
+function PatternRow() {
+  const { set, until } = usePattern();
+  return (
+    <Row
+      title="Patrón para quitar el modo privado"
+      action={
+        set ? (
+          <div className="flex shrink-0 gap-2">
+            <Btn onClick={() => openDialog({ kind: "pattern", mode: "change" })}>Cambiar</Btn>
+            <Btn onClick={() => openDialog({ kind: "pattern", mode: "remove" })}>Borrar</Btn>
+          </div>
+        ) : (
+          <Btn variant="cta" onClick={() => openDialog({ kind: "pattern", mode: "create" })}>
+            Crear patrón
+          </Btn>
+        )
+      }
+    >
+      {set
+        ? until
+          ? "Bloqueado tras tres fallos: el modo privado se quitará solo y el patrón se borrará pasadas 24 horas."
+          : "Ponerlo no lo pide; quitarlo, sí. Cambiarlo o borrarlo pide el patrón actual. Tras tres fallos seguidos, se quita solo a las 24 horas."
+        : "Sin patrón, cualquiera puede quitar el modo privado con un clic. Se pide al ponerlo por primera vez."}
+    </Row>
   );
 }
 
@@ -365,6 +394,10 @@ export function Ajustes() {
 
       <Group title="Versión">
         <Version />
+      </Group>
+
+      <Group title="Modo privado">
+        <PatternRow />
       </Group>
 
       <Group title="Apariencia">

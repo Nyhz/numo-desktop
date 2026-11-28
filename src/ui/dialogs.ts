@@ -13,6 +13,8 @@ export type DialogState =
   | { kind: "property"; property?: Property }
   | { kind: "mortgageEvent"; mortgage: Mortgage; type: MortgageEventType; amount?: number; mode?: "reduce_term" | "reduce_installment" }
   | { kind: "valuation"; property: Property }
+  /** Patrón del modo privado: crearlo (y poner el modo al acabar), quitar el modo, cambiarlo o borrarlo. */
+  | { kind: "pattern"; mode: "create" | "unlock" | "change" | "remove"; thenHide?: boolean }
   | null;
 
 let state: DialogState = null;

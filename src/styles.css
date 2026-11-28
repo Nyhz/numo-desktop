@@ -575,3 +575,106 @@ html[data-splash] .ring-sweep {
 [data-compact] .opt {
   display: none;
 }
+
+/* ── Patrón del modo privado (PatternDialog) ──────────────────────────────
+   Al unir un punto, salta; al acertar, una onda sale de cada punto en el orden
+   del trazo y aparece la marca; al fallar, la cuadrícula tiembla. */
+.pattern circle,
+.pattern polyline {
+  transition:
+    stroke 0.2s ease,
+    fill 0.2s ease;
+}
+.pattern-ring,
+.pattern-dot,
+.pattern-wave {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.pattern-dot {
+  animation: pattern-pop 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.pattern-ring {
+  animation: pattern-ring 0.32s ease-out;
+}
+@keyframes pattern-pop {
+  from {
+    transform: scale(0.3);
+  }
+}
+@keyframes pattern-ring {
+  from {
+    transform: scale(0.7);
+    opacity: 0.4;
+  }
+}
+.pattern-wave {
+  opacity: 0;
+  animation: pattern-wave 0.7s ease-out calc(var(--k) * 70ms) both;
+}
+@keyframes pattern-wave {
+  from {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+.pattern-ok svg:first-child {
+  animation: pattern-settle 0.9s ease 0.25s both;
+}
+@keyframes pattern-settle {
+  to {
+    opacity: 0.35;
+  }
+}
+.pattern-check {
+  animation: pattern-check-in 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) 0.3s both;
+}
+.pattern-check path {
+  stroke-dasharray: 40;
+  stroke-dashoffset: 40;
+  animation: pattern-draw 0.35s ease-out 0.55s forwards;
+}
+@keyframes pattern-check-in {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+@keyframes pattern-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.pattern-shake {
+  animation: pattern-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+@keyframes pattern-shake {
+  15%,
+  85% {
+    transform: translateX(-3px);
+  }
+  30%,
+  70% {
+    transform: translateX(6px);
+  }
+  45%,
+  60% {
+    transform: translateX(-7px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pattern-dot,
+  .pattern-ring,
+  .pattern-wave,
+  .pattern-check,
+  .pattern-check path,
+  .pattern-shake,
+  .pattern-ok svg:first-child {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}

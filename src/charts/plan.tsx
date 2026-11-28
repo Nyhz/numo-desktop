@@ -267,8 +267,11 @@ export function PlanCurve({ plan, amount, max, onPick }: { plan: Plan; amount: n
         </div>
       </div>
       <div className="mt-1.5 flex justify-between text-[11px] text-mute">
+        {/* La escala sale de lo que falta en cada bloque: deja deducir el tamaño de la cartera. */}
         {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-          <span key={f}>{eur(span * f, 0)}</span>
+          <span key={f} className="priv">
+            {eur(span * f, 0)}
+          </span>
         ))}
       </div>
     </>
@@ -279,6 +282,7 @@ export function PlanCurve({ plan, amount, max, onPick }: { plan: Plan; amount: n
 
 /** Barra de 40 px repartida entre los bloques que reciben y, por bloque, importe y peso antes → después. */
 export function PlanSplit({ alloc, amount }: { alloc: Allocation[]; amount: number }) {
+  const hidden = usePrivate();
   const recv = alloc.filter((a) => a.amountEur > 0).sort((a, b) => b.amountEur - a.amountEur);
   // Céntimos solo si el reparto los tiene: con ellos, las partes suman exactamente la aportación.
   const digits = recv.some((a) => Math.abs(a.amountEur - Math.round(a.amountEur)) > 0.004) ? 2 : 0;
@@ -288,7 +292,7 @@ export function PlanSplit({ alloc, amount }: { alloc: Allocation[]; amount: numb
         {recv.map((a) => (
           <div
             key={a.goal.id}
-            title={`${a.goal.name} · +${eur(a.amountEur, digits)}`}
+            title={hidden ? a.goal.name : `${a.goal.name} · +${eur(a.amountEur, digits)}`}
             className="flex min-w-[3px] items-center overflow-hidden rounded-[7px] px-2.5 text-[12.5px] font-semibold whitespace-nowrap transition-[flex] duration-300"
             style={{ flex: `${a.amountEur} 1 0`, background: "color-mix(in oklab, var(--up) 62%, var(--card))" }}
           >
@@ -300,7 +304,7 @@ export function PlanSplit({ alloc, amount }: { alloc: Allocation[]; amount: numb
         {recv.map((a) => (
           <div key={a.goal.id} className="grid items-center gap-3 border-t border-line py-2 text-[12.5px]" style={{ gridTemplateColumns: "minmax(0,1fr) 96px 170px" }}>
             <span className="truncate font-[550]">{a.goal.name}</span>
-            <span className="text-right font-semibold text-up">+{eur(a.amountEur, digits)}</span>
+            <span className="priv text-right font-semibold text-up">+{eur(a.amountEur, digits)}</span>
             <span className="text-right whitespace-nowrap text-ink2">
               {pp(a.weightBeforePct)} → <span className="font-semibold text-ink">{pp(a.weightAfterPct)}</span> <span className="text-mute">de {target(a.targetPct)}</span>
             </span>

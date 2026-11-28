@@ -27,12 +27,16 @@ type Mode = "valor" | "pat" | "cuenta" | "tipo" | "rent";
  */
 const SPLIT_TONES = ["var(--acc)", "color-mix(in oklab, var(--acc) 55%, var(--bg))", "color-mix(in oklab, var(--acc) 28%, var(--bg))"];
 function NetSplit({ parts }: { parts: Array<{ label: string; value: number; title?: string }> }) {
-  const shown = parts.map((p, i) => ({ ...p, tone: SPLIT_TONES[i]! })).filter((p) => p.value > 0.5);
-  if (shown.length < 2) return null;
+  // Las partes a cero en la fecha elegida no salen, pero la barra sí: en una fecha
+  // con solo cartera, la cartera la ocupa entera (y nada se mueve al pasar el cursor).
+  const live = parts.map((p, i) => ({ ...p, tone: SPLIT_TONES[i]! })).filter((p) => p.value > 0.5);
+  // Antes de que hubiera nada, el hueco se conserva (invisible) para que no salte.
+  const empty = !live.length;
+  const shown = empty ? [{ label: "Cartera", value: 1, tone: SPLIT_TONES[0]!, title: undefined }] : live;
   // Cada etiqueta, bajo su tramo, pero nunca más estrecha que su cifra.
   const cols = shown.map((p) => `minmax(max-content, ${Math.max(1, Math.round(p.value))}fr)`).join(" ");
   return (
-    <div className="mt-4 w-full max-w-[620px] tabular-nums">
+    <div className={`mt-4 w-full max-w-[620px] tabular-nums ${empty ? "invisible" : ""}`} aria-hidden={empty || undefined}>
       {/* La barra, siempre proporcional; las etiquetas se acomodan debajo. */}
       <div className="flex h-1.5 gap-[3px]">
         {shown.map((p) => (
@@ -41,7 +45,7 @@ function NetSplit({ parts }: { parts: Array<{ label: string; value: number; titl
       </div>
       <div className="mt-2 grid gap-x-[3px]" style={{ gridTemplateColumns: cols }}>
         {shown.map((p, i) => (
-          <span key={p.label} className={`flex min-w-0 flex-col gap-0.5 whitespace-nowrap ${i === shown.length - 1 ? "items-end pl-3" : "pr-3"}`} title={p.title}>
+          <span key={p.label} className={`flex min-w-0 flex-col gap-0.5 whitespace-nowrap ${i > 0 && i === shown.length - 1 ? "items-end pl-3" : "pr-3"}`} title={p.title}>
             <span className="text-[11.5px] text-mute">{p.label}</span>
             <span className="priv text-[14.5px] font-semibold">{eur(p.value, 0)}</span>
           </span>
