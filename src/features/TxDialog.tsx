@@ -1,7 +1,8 @@
+import { ArrowDown } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { parseNumber } from "../../shared/csv.ts";
 import { dayNum, isIsoDate, todayIso } from "../../shared/dates.ts";
-import { holdingsAt, r2 } from "../../shared/engine/ledger.ts";
+import { holdingsAt, r2, transferBasis } from "../../shared/engine/ledger.ts";
 import { grossFromNet } from "../../shared/engine/reports.ts";
 import { ACCOUNT_TX_TYPES, TX_LABEL, TX_TYPES, allowsTx, cashOnly, needsAsset, type Tx, type TxType } from "../../shared/types.ts";
 import { ecbRate, removeTx, restoreTx, saveTx, useDerived } from "../data/store.ts";
@@ -111,6 +112,12 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
   // sugerencia: no hay que borrarlo para poner otro). null = aún se está pidiendo.
   const [ecb, setEcb] = useState<{ rate: number; date: string } | "none" | null>(null);
   const [eurText, setEurText] = useState("");
+  // Traspaso: sale todo o una parte (en participaciones o en euros); las recibidas
+  // se estiman hasta que se escriben; la cuenta de destino solo si cambia.
+  const [part, setPart] = useState(!!tx);
+  const [byEur, setByEur] = useState(false);
+  const [recvTyped, setRecvTyped] = useState(!!tx?.toQuantity);
+  const [moveAccount, setMoveAccount] = useState(!!tx?.toAccountId);
   const firstField = useRef<HTMLInputElement>(null);
   const set = (patch: Partial<Form>) => setF((cur) => ({ ...cur, ...patch }));
 
@@ -201,6 +208,33 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
     return ids;
   }, [f.accountId, d.ledger, d.today]);
 
+  // ── Traspaso ──
+  const tday = dayNum(isIsoDate(f.date) ? f.date : d.today);
+  const dest = fromFund ? d.assets.get(f.toAssetId) : undefined;
+  const transfer = useMemo(() => {
+    if (!isTransfer || !asset) return null;
+    const m = d.ledger.market;
+    const basis = transferBasis(d.ledger, f.accountId, asset.id, tday, tx?.id);
+    // Participaciones y valor liquidativo en unidades de ese día (las de la operación).
+    const sf = m.splitFactor(asset.id, tday);
+    const held = basis.held / sf;
+    const nav = m.price(asset.id, tday);
+    const navDay = nav != null ? nav * sf : null;
+    const fxFrom = m.fx(asset.currency, tday);
+    const typed = n(f.quantity);
+    const out = !part ? held : byEur ? (navDay && typed != null ? +((typed * fxFrom) / navDay).toFixed(6) : null) : typed;
+    const outEur = out != null && navDay != null ? (out * navDay) / fxFrom : null;
+    const cost = out != null && out > 0 ? basis.costOf(out * sf) : null;
+    let estimate: number | null = null;
+    if (dest && outEur != null) {
+      const p = m.price(dest.id, tday);
+      if (p != null && p > 0) estimate = +((outEur * m.fx(dest.currency, tday)) / (p * m.splitFactor(dest.id, tday))).toFixed(4);
+    }
+    return { held, out, outEur, cost, estimate };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTransfer, asset, dest, f.accountId, f.quantity, tday, part, byEur, d.ledger, tx?.id]);
+  const recvText = recvTyped ? f.toQuantity : transfer?.estimate != null ? str(transfer.estimate) : "";
+
   const total = useMemo(() => {
     if (isTransfer) return null;
     let native: number;
@@ -228,6 +262,19 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
       taxHome: isInterest ? (interest?.tax ?? 0) : (n(f.taxHome) ?? 0),
       toQuantity: n(f.toQuantity),
     };
+    if (isTransfer) {
+      const out = transfer?.out;
+      if (!asset) return setError("Elige el activo que sale");
+      if (!part && !(out! > 0)) return setError(`No tienes participaciones de ${asset.name} en esta cuenta el ${dateShort(f.date)}`);
+      if (out == null || Number.isNaN(out) || !(out > 0)) return setError(byEur ? "Indica cuántos euros salen (y que el fondo tenga precio ese día)" : "Indica cuántas participaciones salen");
+      numbers.quantity = +out.toFixed(8);
+      if (dest) {
+        const recv = recvTyped ? n(f.toQuantity) : transfer?.estimate;
+        if (recv == null || Number.isNaN(recv) || !(recv > 0)) return setError("Escribe las participaciones recibidas: el fondo de destino no tiene precio para estimarlas");
+        numbers.toQuantity = recv;
+      } else numbers.toQuantity = null;
+      if (!dest && !(moveAccount && f.toAccountId)) return setError(fromFund ? "Elige el fondo de destino o la cuenta a la que pasa" : "Elige la cuenta a la que pasa");
+    }
     if (Object.values(numbers).some((v) => v != null && Number.isNaN(v))) return setError("Hay un número que no se entiende. Usa coma o punto para los decimales.");
     if (foreign && eurText.trim() && !fromEur) return setError("El importe en EUR no se entiende, o falta el importe de la operación");
     if (foreign && !(numbers.fxRate! > 0)) return setError(`Indica el cambio de ${currency}`);
@@ -241,8 +288,8 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
         ...numbers,
         currency,
         feeCurrency: foreign ? f.feeCurrency : "EUR",
-        toAccountId: f.toAccountId || null,
-        toAssetId: f.toAssetId || null,
+        toAccountId: (isTransfer && !moveAccount ? "" : f.toAccountId) || null,
+        toAssetId: (isTransfer && !dest ? "" : f.toAssetId) || null,
         note: f.note,
       },
       tx?.id,
@@ -256,7 +303,8 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
     markFresh(res.value.id, res.value.assetId, res.value.toAssetId);
     if (again) {
       // Se conservan tipo, fecha y cuenta: lo habitual es meter varias seguidas.
-      set({ assetId: "", quantity: "", price: "", amount: "", fee: "", taxSource: "", taxHome: "", toQuantity: "", note: "" });
+      set({ assetId: "", quantity: "", price: "", amount: "", fee: "", taxSource: "", taxHome: "", toAssetId: "", toQuantity: "", note: "" });
+      setRecvTyped(false);
       firstField.current?.focus();
     } else closeDialog();
   };
@@ -351,7 +399,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
           </Field>
         </div>
 
-        {needsAsset(f.type) && (
+        {needsAsset(f.type) && !isTransfer && (
           <Field label="Activo" hint={held != null && asset ? <>Tienes <span className="priv">{units(held)}</span> en esta cuenta</> : undefined}>
             <AssetPicker value={f.assetId} onChange={(assetId) => set({ assetId })} autoFocus={!tx && !preset?.assetId} suggest={inAccount} />
           </Field>
@@ -454,39 +502,182 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
 
         {isTransfer && (
           <>
-            <div className="grid grid-cols-[1fr_1.4fr] gap-3">
-              <Field label="Unidades que salen">
-                <input className="field" inputMode="decimal" value={f.quantity} onChange={(e) => set({ quantity: e.target.value })} />
-              </Field>
-              <Field label="Cuenta de destino" hint="si cambia">
-                <select className="field" value={f.toAccountId} onChange={(e) => set({ toAccountId: e.target.value })}>
-                  <option value="">La misma cuenta</option>
-                  {accounts
-                    .filter((a) => a.id !== f.accountId && (allowsTx(a.kind, "transfer") || a.id === tx?.toAccountId))
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                </select>
-              </Field>
-            </div>
-            <div className="grid grid-cols-[1.4fr_1fr] gap-3">
-              {/* Cambiar de activo sin tributar solo se puede entre fondos de inversión. */}
-              <Field label="Fondo de destino" hint={fromFund ? "si es un traspaso entre fondos" : "solo entre fondos"}>
-                {fromFund ? (
-                  <AssetPicker value={f.toAssetId} onChange={(toAssetId) => set({ toAssetId })} exclude={f.assetId} kind="fund" />
-                ) : (
-                  <div className="field flex items-center text-[12.5px] text-mute" title="Con acciones, ETF o criptomonedas, registra una venta y una compra">
-                    El mismo activo: solo cambia de cuenta
-                  </div>
+            <div className="grid gap-2.5 rounded-[14px] border border-line px-4 py-3.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-[11.5px] tracking-[.04em] text-mute uppercase">Sale de</span>
+                {asset && transfer && (
+                  <span className="text-[12px] text-mute">
+                    tienes <span className="priv">{units(transfer.held)}</span> en esta cuenta
+                  </span>
                 )}
-              </Field>
-              <Field label="Unidades recibidas">
-                <input className="field" inputMode="decimal" disabled={!f.toAssetId} value={f.toQuantity} onChange={(e) => set({ toQuantity: e.target.value })} />
-              </Field>
+              </div>
+              <AssetPicker
+                value={f.assetId}
+                onChange={(assetId) => {
+                  set({ assetId, toAssetId: assetId === f.toAssetId ? "" : f.toAssetId });
+                  setRecvTyped(false);
+                }}
+                autoFocus={!tx && !preset?.assetId}
+                suggest={inAccount}
+              />
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Pills size="sm" label="Cuánto sale" value={part ? "part" : "all"} options={[["all", "Todo"], ["part", "Parte"]] as const} onChange={(v) => setPart(v === "part")} />
+                {part && (
+                  <>
+                    <input
+                      className="field num h-8 w-[150px] text-right"
+                      inputMode="decimal"
+                      aria-label={byEur ? "Euros que salen" : "Participaciones que salen"}
+                      autoFocus={!tx}
+                      value={f.quantity}
+                      onChange={(e) => set({ quantity: e.target.value })}
+                    />
+                    <Pills
+                      size="sm"
+                      label="Unidad"
+                      value={byEur ? "eur" : "units"}
+                      options={[["units", "participaciones"], ["eur", "euros"]] as const}
+                      onChange={(v) => {
+                        setByEur(v === "eur");
+                        set({ quantity: "" });
+                      }}
+                    />
+                  </>
+                )}
+              </div>
+              {asset && transfer && transfer.out != null && transfer.out > 0 && (
+                <div className="text-[12.5px] text-ink2">
+                  Salen <span className="num priv font-semibold text-ink">{units(transfer.out)}</span> participaciones
+                  {transfer.outEur != null && (
+                    <>
+                      {" · "}
+                      <span className="num priv text-ink">≈ {eur(transfer.outEur)}</span>
+                    </>
+                  )}
+                  {transfer.cost != null && transfer.cost > 0 && (
+                    <span className="text-mute">
+                      {" · "}coste <span className="priv">{eur(transfer.cost)}</span>
+                    </span>
+                  )}
+                  {transfer.out > transfer.held + 1e-6 && <span className="text-down"> · más de las que tienes</span>}
+                </div>
+              )}
             </div>
-            <p className="text-[12px] text-mute">Un traspaso no es una venta: el destino hereda la fecha y el coste de adquisición de lo que sale.</p>
+
+            <div className="-my-2 flex justify-center" aria-hidden>
+              <span className="grid size-[30px] place-items-center rounded-full border border-line bg-raised text-ink2">
+                <ArrowDown size={14} />
+              </span>
+            </div>
+
+            <div className="grid gap-2.5 rounded-[14px] border border-line px-4 py-3.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-[11.5px] tracking-[.04em] text-mute uppercase">Entra en</span>
+                {fromFund && (
+                  <button type="button" className="text-[12px] text-ink2 underline decoration-dotted underline-offset-[3px] hover:text-ink" onClick={() => setMoveAccount(!moveAccount)}>
+                    {moveAccount ? "en la misma cuenta" : "cambiar de cuenta"}
+                  </button>
+                )}
+              </div>
+              {/* Cambiar de activo sin tributar solo se puede entre fondos de inversión. */}
+              {!asset ? (
+                <div className="field flex items-center text-[12.5px] text-mute">Primero elige qué sale</div>
+              ) : fromFund ? (
+                <AssetPicker
+                  value={f.toAssetId}
+                  onChange={(toAssetId) => {
+                    set({ toAssetId });
+                    setRecvTyped(false);
+                  }}
+                  exclude={f.assetId}
+                  kind="fund"
+                />
+              ) : (
+                <div className="field flex items-center text-[12.5px] text-mute" title="Con acciones, ETF o criptomonedas, registra una venta y una compra">
+                  {asset.name}: solo cambia de cuenta
+                </div>
+              )}
+              {asset && (moveAccount || !fromFund) && (
+                <label className="flex items-center gap-3">
+                  <span className="w-[150px] shrink-0 text-[12px] text-ink2">Cuenta de destino</span>
+                  <select
+                    className="field h-[34px]"
+                    value={f.toAccountId}
+                    onChange={(e) => {
+                      set({ toAccountId: e.target.value });
+                      setMoveAccount(true);
+                    }}
+                  >
+                    <option value="">Elige una cuenta</option>
+                    {accounts
+                      .filter((a) => a.id !== f.accountId && (allowsTx(a.kind, "transfer") || a.id === tx?.toAccountId))
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+              {dest && (
+                <>
+                  <label className="flex items-center gap-3">
+                    <span className="w-[150px] shrink-0 text-[12px] text-ink2">Participaciones recibidas</span>
+                    <input
+                      className="field num h-[34px] text-right"
+                      inputMode="decimal"
+                      value={recvText}
+                      onChange={(e) => {
+                        set({ toQuantity: e.target.value });
+                        setRecvTyped(true);
+                      }}
+                    />
+                  </label>
+                  <span className="text-[11.5px] leading-[1.45] text-mute">
+                    {!recvTyped ? (
+                      transfer?.estimate != null ? (
+                        "Estimadas con el valor liquidativo de los dos fondos ese día. Corrígelas con las que te confirme la gestora."
+                      ) : (
+                        "Escribe las que te confirme la gestora: sin precio de los dos fondos ese día no se pueden estimar."
+                      )
+                    ) : transfer?.estimate != null && Math.abs((n(f.toQuantity) ?? 0) - transfer.estimate) < 1e-4 ? (
+                      "Las que has escrito: coinciden con la estimación."
+                    ) : transfer?.estimate != null ? (
+                      <>
+                        Las que has escrito. La estimación era {units(transfer.estimate)}.{" "}
+                        <button type="button" className="underline decoration-dotted underline-offset-2 hover:text-ink" onClick={() => setRecvTyped(false)}>
+                          Usar la estimación
+                        </button>
+                      </>
+                    ) : (
+                      "Las que has escrito."
+                    )}
+                  </span>
+                </>
+              )}
+            </div>
+
+            {asset && transfer?.outEur != null && (dest || (moveAccount && f.toAccountId)) && (
+              <div className="rounded-xl bg-wash px-3.5 py-3 text-[12.5px] leading-normal text-ink2">
+                {dest ? (
+                  <>
+                    Traspasas <span className="priv font-semibold text-ink">{eur(transfer.outEur)}</span> de {asset.name} a {dest.name}. El destino hereda la fecha y el coste de lo que sale
+                    {transfer.cost != null && transfer.cost > 0 && (
+                      <>
+                        {" "}
+                        (<span className="priv text-ink">{eur(transfer.cost)}</span>)
+                      </>
+                    )}
+                    : <span className="text-up">no tributa</span>.
+                  </>
+                ) : (
+                  <>
+                    Pasas <span className="priv font-semibold text-ink">{eur(transfer.outEur)}</span> de {asset.name} a {d.accounts.get(f.toAccountId)?.name}. Conserva la fecha y el coste: no es una venta.
+                  </>
+                )}
+                {!part && " Sale todo lo que hay en esta cuenta."}
+              </div>
+            )}
           </>
         )}
 

@@ -3,7 +3,7 @@ import { parseNumber, parseTxCsv, planImport, txsToCsv } from "../csv.ts";
 import { addMonths, dayNum } from "../dates.ts";
 import { txInput } from "../schema.ts";
 import type { Account, AppState, Asset, Point, Tx } from "../types.ts";
-import { buildLedger } from "./ledger.ts";
+import { buildLedger, transferBasis } from "./ledger.ts";
 import { buildYearReport } from "./reports.ts";
 import {
   cashReturn,
@@ -544,5 +544,31 @@ describe("fase 1: importar", () => {
     // Sin ISIN, el nombre sigue sirviendo para reconocerlo.
     const byName = parseTxCsv("fecha;tipo;cuenta;activo;cantidad;precio;divisa\n2025-01-02;Compra;A;Vanguard FTSE All-World;10;100;EUR\n");
     expect(planImport(byName.rows, s).newAssets).toEqual([]);
+  });
+});
+
+describe("traspaso: lo que sale y su coste", () => {
+  const s = state({
+    accounts: [acct("A"), acct("B")],
+    assets: [asset("F", { kind: "fund" }), asset("G", { kind: "fund" })],
+    txs: [
+      tx({ date: "2024-01-10", type: "buy", accountId: "A", assetId: "F", quantity: 10, price: 100 }),
+      tx({ date: "2024-06-10", type: "buy", accountId: "A", assetId: "F", quantity: 10, price: 150 }),
+      tx({ id: "tr", date: "2025-03-01", type: "transfer", accountId: "A", assetId: "F", quantity: 15, toAssetId: "G", toQuantity: 30 }),
+    ],
+  });
+  const l = buildLedger(s);
+  it("las participaciones de esa cuenta ese día y el coste FIFO de lo que sale", () => {
+    const b = transferBasis(l, "A", "F", dayNum("2025-02-01"));
+    expect(b.held).toBe(20);
+    expect(b.costOf(15)).toBe(1000 + 750);
+    expect(transferBasis(l, "B", "F", dayNum("2025-02-01")).held).toBe(0);
+  });
+  it("al editar un traspaso no cuenta él mismo, y el destino hereda el coste", () => {
+    expect(transferBasis(l, "A", "F", dayNum("2025-03-01"), "tr").held).toBe(20);
+    expect(transferBasis(l, "A", "F", dayNum("2025-03-01")).held).toBe(5);
+    const g = transferBasis(l, "A", "G", dayNum("2025-03-01"));
+    expect(g.held).toBe(30);
+    expect(g.costOf(30)).toBe(1750);
   });
 });

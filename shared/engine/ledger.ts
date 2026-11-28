@@ -365,3 +365,44 @@ export function holdingsAt(ledger: Ledger, uptoDay: number): Map<string, number>
   }
   return h;
 }
+
+/**
+ * Lo que tendría una operación de traspaso de `assetId` desde `accountId` el día
+ * `day`, sin contar la operación `skipTxId` (la que se está editando): las
+ * participaciones de esa cuenta y el coste FIFO de las primeras `qty` que salgan.
+ * Todo en unidades actuales. Repite el recorrido de `buildLedger` sin precios.
+ */
+export function transferBasis(ledger: Ledger, accountId: string, assetId: string, day: number, skipTxId?: string): { held: number; costOf: (qty: number) => number } {
+  const lots = new Map<string, Lot[]>();
+  const lotsOf = (id: string) => {
+    let l = lots.get(id);
+    if (!l) lots.set(id, (l = []));
+    return l;
+  };
+  let held = 0;
+  for (const n of ledger.ntxs) {
+    if (n.day > day) break;
+    const { tx } = n;
+    if (tx.id === skipTxId || !tx.assetId) continue;
+    if (tx.type === "buy" && n.qty > QTY_EPS) {
+      insertLot(lotsOf(tx.assetId), { assetId: tx.assetId, acqDate: tx.date, acqDay: n.day, qty: n.qty, costEur: r2(n.grossEur + n.feeEur), srcTxId: tx.id });
+    } else if (tx.type === "sell") consume(lotsOf(tx.assetId), n.qty);
+    else if (tx.type === "transfer" && tx.toAssetId && tx.toAssetId !== tx.assetId) {
+      const { portions, missing } = consume(lotsOf(tx.assetId), n.qty);
+      const moved = n.qty - missing;
+      for (const p of portions)
+        insertLot(lotsOf(tx.toAssetId), { ...p.lot, assetId: tx.toAssetId, qty: moved > 0 ? (n.toQty * p.take) / moved : 0, costEur: p.costEur });
+    }
+    // Participaciones en la cuenta de origen.
+    if (tx.assetId === assetId && tx.accountId === accountId) {
+      if (tx.type === "buy") held += n.qty;
+      else if (tx.type === "sell" || tx.type === "transfer") held -= n.qty;
+    }
+    if (tx.type === "transfer" && (tx.toAssetId ?? tx.assetId) === assetId && (tx.toAccountId ?? tx.accountId) === accountId) held += n.toQty;
+  }
+  const open = lots.get(assetId) ?? [];
+  return {
+    held: Math.abs(held) <= QTY_EPS ? 0 : held,
+    costOf: (qty: number) => consume(open.map((l) => ({ ...l })), qty).portions.reduce((s, p) => s + p.costEur, 0),
+  };
+}

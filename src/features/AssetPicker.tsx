@@ -3,13 +3,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from "react-dom";
 import { addDays, todayIso } from "../../shared/dates.ts";
 import { ASSET_KINDS, ASSET_KIND_LABEL, type Asset, type AssetKind } from "../../shared/types.ts";
-import { searchMarket, yahooChart, type SearchHit } from "../data/market.ts";
+import { probeSource, searchMarket, yahooChart, type Probe, type SearchHit } from "../data/market.ts";
 import { backend, isExample, saveAsset, useApp, useHeld } from "../data/store.ts";
 import { Btn, toast } from "../ui/kit.tsx";
 
 type Item =
   | { kind: "own"; asset: Asset }
   | { kind: "market"; hit: SearchHit }
+  | { kind: "fund"; isin: string }
   | { kind: "manual"; name: string };
 
 const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
@@ -124,9 +125,15 @@ export function AssetPicker({
     };
   }, [term, open, example, assets, kind]);
 
+  // Un ISIN que no es de ningún activo tuyo: puede ser un fondo, con su valor
+  // liquidativo diario (como al darlo de alta en Activos).
+  const isinTerm = ISIN.test(term.toUpperCase()) && !assets.some((a) => a.isin?.toUpperCase() === term.toUpperCase()) ? term.toUpperCase() : null;
+  const fundItem: Item[] = isinTerm && !example && (!kind || kind === "fund") ? [{ kind: "fund", isin: isinTerm }] : [];
   const items: Item[] = [
     ...own.map((asset) => ({ kind: "own", asset }) as Item),
+    ...(kind === "fund" ? fundItem : []),
     ...hits.map((hit) => ({ kind: "market", hit }) as Item),
+    ...(kind !== "fund" ? fundItem : []),
     ...(term.length >= 2 ? [{ kind: "manual", name: term } as Item] : []),
   ];
   useEffect(() => setCursor(0), [term]);
@@ -142,6 +149,28 @@ export function AssetPicker({
 
   const choose = async (it: Item) => {
     if (it.kind === "own") return pick(it.asset.id);
+    if (it.kind === "fund") {
+      setBusy(true);
+      try {
+        // fundinfo y, si no lo tiene, FT: las mismas fuentes que en Activos.
+        let source: "fundinfo" | "ft" = "fundinfo";
+        let probe: Probe;
+        try {
+          probe = await probeSource(backend.httpGet, { priceSource: "fundinfo", symbol: null, isin: it.isin, currency: "EUR" });
+        } catch {
+          source = "ft";
+          probe = await probeSource(backend.httpGet, { priceSource: "ft", symbol: null, isin: it.isin, currency: "EUR" });
+        }
+        const res = await saveAsset({ name: probe.name ?? it.isin, kind: "fund", symbol: probe.code ?? null, isin: it.isin, currency: probe.currency, priceSource: source });
+        if (res.ok) pick(res.value.id);
+        else toast(res.error, { tone: "error" });
+      } catch (e) {
+        toast(`Ni fundinfo ni FT dan precio para ${it.isin}: ${e instanceof Error ? e.message : e}. Créalo con precio manual o revisa el ISIN.`, { tone: "error" });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (it.kind === "manual") {
       const isin = ISIN.test(it.name.toUpperCase());
       setOpen(false);
@@ -210,7 +239,9 @@ export function AssetPicker({
         const first = i === 0 || items[i - 1]!.kind !== it.kind;
         return (
           <li key={i} role="option" aria-selected={i === cursor}>
-            {first && it.kind !== "manual" && <div className="px-3 pt-1.5 pb-0.5 text-[11.5px] text-mute">{it.kind === "own" ? "Tus activos" : "En el mercado"}</div>}
+            {first && it.kind !== "manual" && (
+              <div className="px-3 pt-1.5 pb-0.5 text-[11.5px] text-mute">{it.kind === "own" ? "Tus activos" : it.kind === "fund" ? "Fondo de inversión" : "En el mercado"}</div>
+            )}
             <button
               type="button"
               className={`flex w-full items-baseline gap-2 rounded-lg px-2.5 py-1.5 text-left ${i === cursor ? "bg-wash2" : "hover:bg-wash"}`}
@@ -228,6 +259,12 @@ export function AssetPicker({
                 <>
                   <span className="truncate">{it.hit.name}</span>
                   <span className="ml-auto shrink-0 text-[12px] text-mute">{[it.hit.symbol, it.hit.exchange, ASSET_KIND_LABEL[it.hit.kind]].filter(Boolean).join("  ")}</span>
+                </>
+              )}
+              {it.kind === "fund" && (
+                <>
+                  <span className="truncate">Fondo {it.isin}</span>
+                  <span className="ml-auto shrink-0 text-[12px] text-mute">valor liquidativo diario</span>
                 </>
               )}
               {it.kind === "manual" && <span className="text-ink2">Crear «{it.name}» con precio manual</span>}
