@@ -26,6 +26,16 @@ export function annuity(principal: number, ratePct: number, months: number): num
 
 const MAX_ROWS = 1200; // 100 años: tope contra bucles si la cuota no cubre intereses
 
+/** Cuotas que hacen falta para devolver `principal` pagando `payment` al mes. */
+export function monthsToRepay(principal: number, ratePct: number, payment: number): number {
+  if (principal <= 0) return 0;
+  const r = ratePct / 100 / 12;
+  if (r <= 0) return Math.ceil(principal / payment - 1e-9);
+  // Una cuota que no cubre los intereses no devuelve nunca el préstamo.
+  if (payment <= principal * r) return Number.MAX_SAFE_INTEGER;
+  return Math.ceil(-Math.log(1 - (r * principal) / payment) / Math.log(1 + r) - 1e-9);
+}
+
 type Terms = Pick<Mortgage, "principal" | "ratePct" | "termMonths" | "firstPaymentDate">;
 type Ev = Pick<MortgageEvent, "date" | "type" | "amount" | "mode" | "ratePct">;
 
@@ -71,6 +81,11 @@ export function buildSchedule(terms: Terms, events: Ev[] = []): ScheduleRow[] {
         if (e.mode === "reduce_installment") {
           payment = annuity(remaining, ratePct, monthsLeft);
           forced = false;
+        } else {
+          // Reducir plazo: la cuota se queda y el plazo pasa a ser el que hace falta para
+          // devolver lo que queda con ella. Sin esto, una revisión posterior del tipo
+          // recalcularía la cuota con el plazo original y desharía la reducción.
+          monthsLeft = Math.min(monthsLeft, monthsToRepay(remaining, ratePct, payment));
         }
       }
     }

@@ -57,6 +57,8 @@ export interface Backend {
   saveFile(name: string, data: string | Uint8Array): Promise<string | null>;
   exportBackup(name: string): Promise<string | null>;
   info(): Promise<AppInfo>;
+  /** Por qué no se pudo abrir la base de datos al arrancar, o null. */
+  startupError(): Promise<string | null>;
   /** Abre en el navegador la página de la que se descargan las versiones. */
   openReleases(): Promise<void>;
   /** La versión más nueva publicada, o null si ya se tiene. */

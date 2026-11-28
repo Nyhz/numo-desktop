@@ -161,15 +161,19 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /** Guarda los cambios y, solo si se han guardado, actualiza lo que se ve. */
-function commit(ops: Op[], manualPrices: Array<{ assetId: string; date: string }> = []): Promise<void> {
+function commit(ops: Op[], manualPrices: Array<{ assetId: string; date: string }> = [], real = false): Promise<void> {
   if (!ops.length) return Promise.resolve();
-  return exclusive(() => commitNow(ops, manualPrices));
+  return exclusive(() => commitNow(ops, manualPrices, real));
 }
 
-/** `commit` sin esperar turno: solo desde dentro de `exclusive`. */
-async function commitNow(ops: Op[], manualPrices: Array<{ assetId: string; date: string }> = []): Promise<void> {
+/**
+ * `commit` sin esperar turno: solo desde dentro de `exclusive`. Con `real`, va a
+ * los datos de verdad aunque se esté viendo la cartera de ejemplo: lo que bajan las
+ * actualizaciones y la sincronización en segundo plano nunca acaba en ella.
+ */
+async function commitNow(ops: Op[], manualPrices: Array<{ assetId: string; date: string }> = [], real = false): Promise<void> {
   if (!ops.length) return;
-  if (s.demo) return set({ demo: reduce(s.demo, ops) });
+  if (s.demo && !real && !applyingRemote) return set({ demo: reduce(s.demo, ops) });
   // Lo hecho aquí lleva sus marcas de precios; lo que llega de otro equipo trae las suyas.
   if (!applyingRemote) ops = stampPriceOps(ops, s.loaded.meta, new Date().toISOString(), manualPrices);
   await backend.apply(ops);
@@ -191,6 +195,8 @@ async function attempt<T>(fn: () => Promise<T>): Promise<Result<T>> {
 
 export async function boot(): Promise<void> {
   try {
+    const problem = await backend.startupError();
+    if (problem) return set({ status: "error", error: problem });
     const [info, loaded] = await Promise.all([backend.info(), backend.load()]);
     // Con precios por actualizar, la carga se enseña entera; si la app se abrió hace poco, en corto.
     const visible = !info.smoke;
@@ -264,7 +270,7 @@ async function doSync(force: boolean): Promise<void> {
     // viejo. Se descarta y, al terminar, se vuelve a actualizar.
     const changed = changedAssets(state, s.loaded.state);
     const kept = changed.size ? ops.filter((o) => !touches(o, changed)) : ops;
-    await commit(kept);
+    await commit(kept, [], true);
     set({ issues });
     if (changed.size) rerun = true;
   } catch (e) {
@@ -412,7 +418,7 @@ async function doSyncDevices(): Promise<Result<{ pulled: number; deleted: number
       same = false;
     }
     if (!same) await backend.syncWrite(dir, own, JSON.stringify(snapshot));
-    await commit([{ op: "meta", key: "sync:last", value: now }]);
+    await commit([{ op: "meta", key: "sync:last", value: now }], [], true);
     set({ devices: { busy: false, error: null, peers: remotes.map((r) => ({ name: r.device.name || "Otro equipo", writtenAt: r.writtenAt })), notes: [...unreadable, ...merge.clocks.map((c) => `El reloj de «${c.device}» va ${c.minutes} minutos adelantado. Ponlo en hora: los cambios hechos allí cuentan como más recientes de lo que son.`), ...merge.skipped] } });
     // Si han llegado activos nuevos, sus precios.
     if (merge.pulled) syncSoon();
@@ -627,6 +633,8 @@ export function saveAsset(input: unknown, id?: string): Promise<Result<Asset>> {
     // El formulario de activo no toca el plan: se conserva lo que hubiera.
     goalId: "goalId" in raw ? d.goalId : (before?.goalId ?? null),
     planExcluded: "planExcluded" in raw ? d.planExcluded : (before?.planExcluded ?? false),
+    // Igual con el país de retención: quien no lo envía, no lo cambia.
+    taxCountry: "taxCountry" in raw ? d.taxCountry : (before?.taxCountry ?? null),
     symbol: d.symbol || null,
     isin: d.isin || null,
     // Cada fuente necesita su dato: unas el ISIN, otras su código. Sin él, manual.

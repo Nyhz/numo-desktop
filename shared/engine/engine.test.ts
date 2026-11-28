@@ -572,3 +572,33 @@ describe("traspaso: lo que sale y su coste", () => {
     expect(g.costOf(30)).toBe(1750);
   });
 });
+
+describe("fase 4: recompra y comisiones", () => {
+  it("un traspaso que entra en el fondo vendido con pérdidas, dentro del plazo, es una recompra", () => {
+    const s = state({
+      assets: [asset("F", { kind: "fund" }), asset("G", { kind: "fund" })],
+      txs: [
+        tx({ date: "2024-01-10", type: "buy", accountId: "A", assetId: "F", quantity: 10, price: 100 }),
+        tx({ date: "2024-01-10", type: "buy", accountId: "A", assetId: "G", quantity: 10, price: 100 }),
+        tx({ date: "2025-03-01", type: "sell", accountId: "A", assetId: "F", quantity: 10, price: 80 }),
+        // G entra en F seis meses después: los fondos tienen un año de plazo.
+        tx({ date: "2025-09-01", type: "transfer", accountId: "A", assetId: "G", quantity: 10, toAssetId: "F", toQuantity: 12 }),
+      ],
+    });
+    const led = buildLedger(s);
+    const r = buildYearReport(led, s, buildTimeline(led, s, null, "2025-12-31"), null, 2025, "2025-12-31");
+    expect(r.gains.find((g) => g.asset.id === "F")?.review).toBe(true);
+  });
+  it("las comisiones de compraventa no se suman a los gastos: ya están en cada venta", () => {
+    const s = state({
+      txs: [
+        tx({ date: "2025-01-10", type: "buy", accountId: "A", assetId: "X", quantity: 10, price: 100, fee: 5 }),
+        tx({ date: "2025-02-10", type: "fee", accountId: "A", amount: 12 }),
+      ],
+    });
+    const led = buildLedger(s);
+    const r = buildYearReport(led, s, buildTimeline(led, s, null, "2025-12-31"), null, 2025, "2025-12-31");
+    expect(r.totals.feesEur).toBe(12);
+    expect(r.totals.tradeFeesEur).toBe(5);
+  });
+});

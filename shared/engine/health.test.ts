@@ -75,3 +75,21 @@ describe("splits que faltan", () => {
     expect(splitMismatches([tx("2023-05-02", 121)], close({ "2023-05-02": 120 }), () => 1, () => false).size).toBe(0);
   });
 });
+
+describe("festivos de las bolsas", () => {
+  const etf = { kind: "etf" as const, priceSource: "xetra" as const, currency: "EUR" };
+  const at = (d: string): Point[] => [[d, 100]];
+  it("Semana Santa no es un precio atrasado: el jueves santo es la última sesión hasta el martes", () => {
+    // 2026: Viernes Santo 3 de abril, Lunes de Pascua 6 de abril.
+    expect(sessionsBetween("2026-04-02", "2026-04-07", false, "eu")).toBe(0);
+    expect(priceHealth(etf, at("2026-04-02"), null, null, "2026-04-08").status).toBe("ok");
+  });
+  it("Navidad en Europa (24, 25, 26 y 31) y festivos de EE. UU.", () => {
+    expect(sessionsBetween("2025-12-23", "2025-12-29", false, "eu")).toBe(0);
+    // Acción de Gracias 2026: jueves 26 de noviembre.
+    expect(sessionsBetween("2026-11-25", "2026-11-27", false, "us")).toBe(0);
+    // 4 de julio de 2026 cae en sábado: se cierra el viernes 3.
+    expect(sessionsBetween("2026-07-02", "2026-07-06", false, "us")).toBe(0);
+    expect(sessionsBetween("2026-07-02", "2026-07-06", false, "eu")).toBe(1);
+  });
+});

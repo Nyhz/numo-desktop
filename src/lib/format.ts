@@ -63,6 +63,28 @@ export const countryName = (code: string): string => {
   }
 };
 
+/**
+ * Todos los países con nombre en español, por orden alfabético y España delante.
+ * Se sacan de Intl: cualquier código de dos letras que tenga nombre.
+ */
+export const ALL_COUNTRIES: string[] = (() => {
+  const names = new Intl.DisplayNames("es", { type: "region", fallback: "none" });
+  const out: string[] = [];
+  for (let a = 65; a <= 90; a++)
+    for (let b = 65; b <= 90; b++) {
+      const code = String.fromCharCode(a, b);
+      // Los códigos reservados (XA, ZZ, EU…) o sin país propio se quedan fuera.
+      if (/^(X.|Q[M-Z]|AA|ZZ|EU|EZ|UN)$/.test(code)) continue;
+      try {
+        const name = names.of(code);
+        if (name && name !== code) out.push(code);
+      } catch {
+        // Código que el navegador no admite.
+      }
+    }
+  return ["ES", ...out.filter((c) => c !== "ES").sort((x, y) => countryName(x).localeCompare(countryName(y), "es"))];
+})();
+
 /** Número con hasta `max` decimales (sin ceros de relleno salvo `min`). */
 export const num = (n: number, max = 4, min = 0): string =>
   nf(`n${max}-${min}`, { minimumFractionDigits: min, maximumFractionDigits: max }).format(safe(n));

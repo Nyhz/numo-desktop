@@ -41,6 +41,13 @@ export const assetInput = z.object({
   priceSource: z.enum(["xetra", "bme", "nasdaq", "fundinfo", "binance", "indexa", "yahoo", "ft", "manual"]).default("manual"),
   goalId: z.string().min(1).nullable().default(null),
   planExcluded: z.boolean().default(false),
+  taxCountry: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{2}$/, "País no válido")
+    .nullable()
+    .default(null),
 });
 export type AssetInput = z.infer<typeof assetInput>;
 

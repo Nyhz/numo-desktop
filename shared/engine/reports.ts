@@ -10,6 +10,9 @@ export const countryOfIsin = (isin: string | null | undefined): string => {
   return /^[A-Z]{2}$/.test(cc) && cc !== "XS" ? cc : "";
 };
 
+/** País donde se retienen los dividendos de un activo: el que tenga puesto o, si no, el del ISIN. */
+export const taxCountryOf = (asset: { isin?: string | null; taxCountry?: string | null } | null | undefined): string => asset?.taxCountry || countryOfIsin(asset?.isin);
+
 /** Retención a cuenta del IRPF sobre dividendos e intereses pagados en España. */
 export const RETENCION_ES = 0.19;
 
@@ -98,7 +101,10 @@ export type YearReport = {
     taxSourceEur: number;
     taxHomeEur: number;
     incomeNetEur: number;
+    /** Gastos aparte (custodia, mantenimiento): las operaciones de tipo comisión. */
     feesEur: number;
+    /** Comisiones de compraventa: ya van dentro de los valores de adquisición y transmisión. */
+    tradeFeesEur: number;
     holdingsEur: number;
     cashEur: number;
   };
@@ -219,13 +225,17 @@ export function buildYearReport(
   const { market } = ledger;
 
   // Compras por activo, para detectar recompras posteriores a una venta con pérdidas.
+  // Un traspaso que entra en un fondo también es adquirirlo (cuenta su día, no la
+  // fecha heredada de lo traspasado).
   const buysByAsset = new Map<string, number[]>();
+  const bought = (assetId: string, day: number) => {
+    const arr = buysByAsset.get(assetId) ?? [];
+    arr.push(day);
+    buysByAsset.set(assetId, arr);
+  };
   for (const t of ledger.ntxs) {
-    if (t.tx.type === "buy" && t.tx.assetId) {
-      const arr = buysByAsset.get(t.tx.assetId) ?? [];
-      arr.push(t.day);
-      buysByAsset.set(t.tx.assetId, arr);
-    }
+    if (t.tx.type === "buy" && t.tx.assetId) bought(t.tx.assetId, t.day);
+    if (t.tx.type === "transfer" && t.tx.toAssetId && t.tx.toAssetId !== t.tx.assetId) bought(t.tx.toAssetId, t.day);
   }
 
   const gains: GainRow[] = [];
@@ -268,10 +278,15 @@ export function buildYearReport(
 
   const income: IncomeRow[] = [];
   let feesEur = 0;
+  let tradeFeesEur = 0;
   for (const t of ledger.ntxs) {
     const { tx } = t;
     if (!ok(tx.accountId) || tx.date < from || tx.date > to) continue;
-    feesEur += tx.type === "fee" ? t.grossEur : t.feeEur;
+    // Las de compraventa no se suman a los gastos: ya restan en la ganancia de cada venta
+    // (valor de adquisición y de transmisión). Contarlas aparte sería deducirlas dos veces.
+    if (tx.type === "fee") feesEur += t.grossEur;
+    else if (tx.type === "buy" || tx.type === "sell") tradeFeesEur += t.feeEur;
+    else feesEur += t.feeEur;
     if (tx.type !== "dividend" && tx.type !== "interest") continue;
     income.push({
       txId: tx.id,
@@ -279,7 +294,7 @@ export function buildYearReport(
       type: tx.type,
       account: t.account,
       asset: t.asset,
-      country: countryOfIsin(t.asset?.isin),
+      country: taxCountryOf(t.asset),
       currency: tx.currency,
       grossNative: tx.amount ?? 0,
       fxRate: tx.currency === "EUR" ? 1 : tx.fxRate,
@@ -303,7 +318,7 @@ export function buildYearReport(
     holdings.push({
       account,
       asset,
-      country: countryOfIsin(asset.isin),
+      country: taxCountryOf(asset),
       qty,
       price,
       currency: asset.currency,
@@ -366,6 +381,7 @@ export function buildYearReport(
       taxHomeEur: sum(income, (r) => r.taxHomeEur),
       incomeNetEur: sum(income, (r) => r.netEur),
       feesEur: r2(feesEur),
+      tradeFeesEur: r2(tradeFeesEur),
       holdingsEur: sum(holdings, (h) => h.valueEur),
       cashEur: sum(cash, (c) => c.balanceEur),
     },

@@ -33,6 +33,7 @@ export const browserBackend: Backend = {
   syncRead: async () => [],
   syncWrite: async () => {},
   backupNow: async () => {},
+  startupError: async () => null,
   backups: async () => [],
   backupPick: async () => null,
   restoreBackup: async () => {

@@ -6,7 +6,8 @@ import { todayIso } from "../../shared/dates.ts";
 import { ACCOUNT_KINDS, ACCOUNT_KIND_LABEL, ASSET_KINDS, ASSET_KIND_LABEL, PRICE_SOURCES, PRICE_SOURCE_LABEL, PRICE_SOURCE_SHORT, SOURCE_BY_ISIN, SOURCE_CODE, type Account, type Asset, type PriceSource } from "../../shared/types.ts";
 import { probeSource, searchMarket, type Probe, type ProbeInput, type SearchHit } from "../data/market.ts";
 import { backend, getApp, importPlan, isExample, sync, syncSoon, removeAccount, removeAsset, saveAccount, saveAsset, setPrice, useApp, useDerived } from "../data/store.ts";
-import { countryName, dateBrief, dateShort, num, price } from "../lib/format.ts";
+import { countryOfIsin } from "../../shared/engine/reports.ts";
+import { ALL_COUNTRIES, countryName, dateBrief, dateShort, num, price } from "../lib/format.ts";
 import { closeDialog, useDialog } from "../ui/dialogs.ts";
 import { Btn, Dialog, ErrorLine, Field, toast } from "../ui/kit.tsx";
 import { MortgageEventDialog, PropertyDialog, ValuationDialog } from "./property-dialogs.tsx";
@@ -17,8 +18,9 @@ import { TxDialog } from "./TxDialog.tsx";
  * Países que se ofrecen para la entidad de una cuenta: España, los de la UE y los
  * habituales de brókers, bancos y exchanges. El nombre lo pone el navegador.
  */
-const COUNTRIES = ["ES", "DE", "AT", "BE", "BG", "CY", "HR", "DK", "SK", "SI", "EE", "FI", "FR", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "CZ", "RO", "SE", "AD", "AE", "AU", "BM", "BS", "CA", "CH", "CN", "GB", "GG", "GI", "HK", "IM", "JE", "JP", "KY", "LI", "MC", "NO", "NZ", "SC", "SG", "US", "VG"];
-const COUNTRY_OPTIONS = [COUNTRIES[0]!, ...COUNTRIES.slice(1).sort((a, b) => countryName(a).localeCompare(countryName(b), "es"))];
+// Todos los países: España delante y el resto por orden alfabético.
+const COUNTRIES = ALL_COUNTRIES;
+const COUNTRY_OPTIONS = ALL_COUNTRIES;
 
 // ── Cuenta ─────────────────────────────────────────────────────────────────
 
@@ -157,7 +159,7 @@ function AccountDialog({ account }: { account?: Account }) {
 // ── Activo ─────────────────────────────────────────────────────────────────
 
 const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
-type AssetForm = { name: string; kind: Asset["kind"]; symbol: string; isin: string; currency: string; priceSource: Asset["priceSource"] };
+type AssetForm = { name: string; kind: Asset["kind"]; symbol: string; isin: string; currency: string; priceSource: Asset["priceSource"]; taxCountry: string };
 const sourceKey = (f: Pick<AssetForm, "priceSource" | "symbol" | "isin" | "currency">) =>
   `${f.priceSource}|${f.priceSource === "manual" ? "" : SOURCE_BY_ISIN[f.priceSource] ? f.isin.trim() : f.symbol.trim()}|${f.currency}`;
 /** Qué le falta al formulario para poder preguntar a la fuente elegida. */
@@ -186,6 +188,7 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
     isin: asset?.isin ?? "",
     currency: asset?.currency ?? "EUR",
     priceSource: asset?.priceSource ?? "yahoo",
+    taxCountry: asset?.taxCountry ?? "",
   });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -236,8 +239,9 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
       try {
         probe = await ask(next);
       } catch (e) {
-        // La bolsa no lo reconoce: se queda con la fuente de respaldo si la hay.
-        if (!fallback) throw e;
+        // La bolsa no lo reconoce: se queda con la fuente de respaldo si la hay. Un fallo
+        // de conexión o del servidor no: sería cambiar de fuente para siempre por un mal rato.
+        if (!fallback || /Sin conexión|HTTP 5\d\d|HTTP 429/.test(e instanceof Error ? e.message : String(e))) throw e;
         next = { ...next, priceSource: fallback };
         probe = await ask(next);
       }
@@ -253,7 +257,8 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
     }
   };
   const pickHit = (h: SearchHit) => {
-    const isin = termIsin ?? f.isin;
+    // El ISIN solo se sabe si se buscó por ISIN: el de una elección anterior sería de otro instrumento.
+    const isin = termIsin ?? (asset && h.symbol === asset.symbol ? f.isin : "");
     // Si se sabe en qué bolsa cotiza, el precio se pide a la bolsa y Yahoo queda de respaldo.
     const exchange = h.kind === "crypto" || h.kind === "fund" ? null : exchangeFor(h.symbol, !!isin);
     return adopt({ ...f, name: asset ? f.name : h.name, kind: h.kind, symbol: h.symbol, priceSource: exchange ?? "yahoo", isin }, false, exchange ? "yahoo" : undefined);
@@ -282,7 +287,7 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
         setBusy(false);
       }
     }
-    const res = await saveAsset({ ...data, symbol: data.symbol || null, isin: data.isin || null }, asset?.id);
+    const res = await saveAsset({ ...data, symbol: data.symbol || null, isin: data.isin || null, taxCountry: data.taxCountry || null }, asset?.id);
     if (!res.ok) return setError(res.error);
     // Uno recién dado de alta no se tiene todavía: queda archivado hasta su primera compra.
     const done = asset ? "Activo guardado" : "Activo añadido: aparecerá en la lista al registrar su primera compra";
@@ -404,6 +409,18 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
             <input className="field" placeholder={code ? `p. ej. ${code.example}` : ""} disabled={!code} value={f.symbol} onChange={(e) => setF({ ...f, symbol: e.target.value })} />
           </Field>
         </div>
+        {f.kind !== "crypto" && (
+          <Field label="País de retención de los dividendos" hint="para la doble imposición">
+            <select className="field" value={f.taxCountry} onChange={(e) => setF({ ...f, taxCountry: e.target.value })}>
+              <option value="">{countryOfIsin(f.isin) ? `El del ISIN: ${countryName(countryOfIsin(f.isin))}` : "El del ISIN"}</option>
+              {ALL_COUNTRIES.map((c) => (
+                <option key={c} value={c}>
+                  {countryName(c)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         {verified ? (
           <p className="flex items-center gap-2 text-[12.5px] text-ink2">
             <Check size={14} strokeWidth={2.4} className="shrink-0 text-up" />

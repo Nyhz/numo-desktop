@@ -676,7 +676,11 @@ export async function syncMarket(
     if (fresh(meta, `fetched:asset:${a.id}`, force)) continue;
     const have = span(state.prices[a.id]);
     // Solo se pide histórico si falta más de una semana; lo normal es un valor liquidativo al día.
-    const gapFrom = !have ? addDays(firstByAsset.get(a.id) ?? today, -10) : have.max < addDays(today, -7) ? have.max : null;
+    const first = firstByAsset.get(a.id) ?? today;
+    // Si lo guardado no llega a la primera operación, se vuelve a pedir desde ahí (una vez al día).
+    const short = !!have && have.min > addDays(first, 3) && !fresh(meta, `backfill:asset:${a.id}`, false, 86_400_000);
+    const gapFrom = !have || short ? addDays(first, -10) : have.max < addDays(today, -7) ? have.max : null;
+    if (short) ops.push({ op: "meta", key: `backfill:asset:${a.id}`, value: stamp() });
     begin(a.name);
     try {
       ops.push({ op: "prices", assetId: a.id, points: await ftPrices(get, a.isin, a.currency, gapFrom, today) });
@@ -723,7 +727,16 @@ export async function syncMarket(
           try {
             pts = [...(await ftPrices(get, id, a.currency, have ? have.max : from, today)).filter(([d]) => d < q.date), ...pts];
           } catch {
-            // Sin histórico se conserva al menos el valor de hoy.
+            // Sin histórico se conserva al menos el valor de hoy (y se reintenta otro día, abajo).
+          }
+        } else if (have.min > addDays(first, 3) && !fresh(meta, `backfill:asset:${a.id}`, false, 86_400_000)) {
+          // Lo guardado no llega a la primera operación (FT no respondió el primer día):
+          // se vuelve a pedir lo de antes, como mucho una vez al día.
+          ops.push({ op: "meta", key: `backfill:asset:${a.id}`, value: stamp() });
+          try {
+            pts = [...(await ftPrices(get, id, a.currency, addDays(first, -10), have.min)).filter(([d]) => d < have.min), ...pts];
+          } catch {
+            // Mañana se vuelve a probar.
           }
         }
       }

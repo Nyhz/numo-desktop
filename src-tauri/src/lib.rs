@@ -40,6 +40,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/005_efectivo_solo_fondo.sql"),
     include_str!("../migrations/006_modelos_720_721.sql"),
     include_str!("../migrations/007_sin_morningstar.sql"),
+    include_str!("../migrations/008_pais_de_retencion.sql"),
 ];
 
 /// Únicos servidores a los que la app puede conectarse.
@@ -389,9 +390,22 @@ async fn http_get(db: State<'_, Db>, url: String) -> CmdResult<String> {
     if debug {
         eprintln!("[numo] GET {shown}");
     }
+    // Las redirecciones solo se siguen dentro del mismo servidor: la clave de Indexa
+    // va en una cabecera propia que reqwest no quita al saltar a otro.
+    let origin = host.clone();
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(Duration::from_secs(25))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            let same = attempt.url().scheme() == "https" && attempt.url().host_str() == Some(origin.as_str());
+            if !same {
+                attempt.error("redirección a otro servidor")
+            } else if attempt.previous().len() >= 5 {
+                attempt.error("demasiadas redirecciones")
+            } else {
+                attempt.follow()
+            }
+        }))
         .build()
         .map_err(err)?;
     let mut request = client.get(parsed).header("Accept", "*/*");
@@ -402,18 +416,38 @@ async fn http_get(db: State<'_, Db>, url: String) -> CmdResult<String> {
         // El histórico de FT solo responde a peticiones marcadas como AJAX.
         request = request.header("X-Requested-With", "XMLHttpRequest");
     }
-    let res = request
-        .send()
-        .await
-        .map_err(|e| format!("Sin conexión: {}", e.without_url()))?;
-    let status = res.status();
-    if debug {
-        eprintln!("[numo]   -> {}", status.as_u16());
+    // Un fallo de conexión o del servidor (5xx) se reintenta una vez, al segundo y medio:
+    // suelen ser pasajeros. Un 4xx no: la respuesta no va a cambiar.
+    let mut last = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            if debug {
+                eprintln!("[numo]   reintento: {last}");
+            }
+        }
+        let Some(req) = request.try_clone() else { break };
+        let res = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                last = format!("Sin conexión: {}", e.without_url());
+                continue;
+            }
+        };
+        let status = res.status();
+        if debug {
+            eprintln!("[numo]   -> {}", status.as_u16());
+        }
+        if status.is_server_error() {
+            last = format!("HTTP {}", status.as_u16());
+            continue;
+        }
+        if !status.is_success() {
+            return Err(format!("HTTP {}", status.as_u16()));
+        }
+        return res.text().await.map_err(err);
     }
-    if !status.is_success() {
-        return Err(format!("HTTP {}", status.as_u16()));
-    }
-    res.text().await.map_err(err)
+    Err(last)
 }
 
 /// Pide al usuario dónde guardar y escribe el archivo. Devuelve la ruta, o nada si cancela.
@@ -657,7 +691,7 @@ fn sync_write(db: State<'_, Db>, dir: String, name: String, text: String) -> Cmd
 }
 
 /// Copia de seguridad inmediata (antes de aplicar cambios venidos de otro equipo).
-#[tauri::command]
+#[tauri::command(async)]
 fn backup_now(db: State<'_, Db>, label: String) -> CmdResult<()> {
     let conn = db.conn.lock().map_err(err)?;
     labelled_backup(&conn, &db.path, &label)
@@ -726,7 +760,8 @@ async fn backup_pick(app: AppHandle) -> CmdResult<Option<String>> {
     })
 }
 
-#[tauri::command]
+// Fuera del hilo de la ventana: copiar y comprobar una base de datos grande tarda.
+#[tauri::command(async)]
 fn restore_backup(db: State<'_, Db>, path: String) -> CmdResult<()> {
     let mut conn = db.conn.lock().map_err(err)?;
     restore_from(&mut conn, &db.path, Path::new(&path))
@@ -882,6 +917,14 @@ struct AppInfo {
     smoke: bool,
 }
 
+/// Por qué no se pudo abrir la base de datos al arrancar, si no se pudo.
+struct StartupError(Option<String>);
+
+#[tauri::command]
+fn startup_error(state: State<'_, StartupError>) -> Option<String> {
+    state.0.clone()
+}
+
 #[tauri::command]
 fn app_info(app: AppHandle, db: State<'_, Db>) -> AppInfo {
     AppInfo {
@@ -930,7 +973,24 @@ pub fn run() {
                     dir
                 }
             };
-            app.manage(init_db(&dir)?);
+            // Si la base de datos no se abre, la app arranca igualmente para explicarlo
+            // (con una base vacía en memoria que la interfaz no llega a usar).
+            match init_db(&dir) {
+                Ok(db) => {
+                    app.manage(db);
+                    app.manage(StartupError(None));
+                }
+                Err(e) => {
+                    let mut conn = Connection::open_in_memory()?;
+                    migrate(&mut conn)?;
+                    app.manage(Db { conn: Mutex::new(conn), path: dir.join("numo.db") });
+                    app.manage(StartupError(Some(format!(
+                        "{e}\n\nBase de datos: {}\nCopias de seguridad: {}",
+                        dir.join("numo.db").display(),
+                        dir.join("copias").display()
+                    ))));
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -940,6 +1000,7 @@ pub fn run() {
             save_file,
             export_backup,
             app_info,
+            startup_error,
             sync_pick_dir,
             sync_read,
             sync_write,
@@ -960,6 +1021,16 @@ pub fn run() {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_damaged_database_is_reported_instead_of_crashing() {
+        let dir = std::env::temp_dir().join(format!("numo-broken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("numo.db"), vec![0x5au8; 8192]).unwrap();
+        assert!(init_db(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn backups_are_pruned_per_class_and_dailies_survive_a_busy_day() {

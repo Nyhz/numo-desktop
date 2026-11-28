@@ -29,6 +29,7 @@ const ASSET: Array<[string, keyof Asset]> = [
   ["price_source", "priceSource"],
   ["goal_id", "goalId"],
   ["plan_excluded", "planExcluded"],
+  ["tax_country", "taxCountry"],
   ["created_at", "createdAt"],
 ];
 const GOAL: Array<[string, keyof Goal]> = [
@@ -346,6 +347,7 @@ export const tauriBackend: Backend = {
   syncRead: (dir) => invoke<Array<{ name: string; text: string; sealed: boolean; locked: boolean }>>("sync_read", { dir }),
   syncWrite: (dir, name, text) => invoke<void>("sync_write", { dir, name, text }),
   backupNow: (label) => invoke<void>("backup_now", { label }),
+  startupError: () => invoke<string | null>("startup_error"),
   backups: () => invoke<BackupFile[]>("backups_list"),
   backupPick: () => invoke<string | null>("backup_pick"),
   restoreBackup: (path) => invoke<void>("restore_backup", { path }),

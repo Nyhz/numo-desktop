@@ -55,6 +55,8 @@ export type Lot = {
   costEur: number;
   /** Operación que originó el lote (la compra original, también tras un traspaso). */
   srcTxId: string;
+  /** Día en que llegó a este activo, si no es el de adquisición (un traspaso entre fondos). */
+  inDay?: number;
 };
 
 /** Venta emparejada con un lote de compra (FIFO). */
@@ -271,7 +273,8 @@ export function buildLedger(state: AppState): Ledger {
       const { portions, missing } = consume(lotsOf(tx.assetId), n.qty);
       const months = n.asset ? rebuyWindowMonths(n.asset.kind) : 0;
       const since = months ? dayNum(addMonths(tx.date, -months)) : Number.POSITIVE_INFINITY;
-      const heldRecent = lotsOf(tx.assetId).some((l) => l.acqDay >= since);
+      // Lo que llegó por traspaso dentro de la ventana también es una adquisición reciente.
+      const heldRecent = lotsOf(tx.assetId).some((l) => (l.inDay ?? l.acqDay) >= since);
       const proceeds = r2(n.grossEur - n.feeEur);
       let allocated = 0;
       const rows = portions.map((p) => ({ ...p, proceedsEur: 0 }));
@@ -327,6 +330,7 @@ export function buildLedger(state: AppState): Ledger {
           qty: moved > 0 ? (n.toQty * p.take) / moved : 0,
           costEur: p.costEur,
           srcTxId: p.lot.srcTxId,
+          inDay: n.day,
         });
       }
       if (missing > 0) {

@@ -16,7 +16,7 @@ const EPOCH = "1970-01-01T00:00:00.000Z";
 const FIELDS: Record<Entity, readonly string[]> = {
   accounts: ["id", "name", "institution", "kind", "currency", "color", "trackCash", "country", "archived", "createdAt"],
   goals: ["id", "name", "targetPct", "color", "sortOrder", "createdAt"],
-  assets: ["id", "name", "kind", "symbol", "isin", "currency", "priceSource", "goalId", "planExcluded", "createdAt"],
+  assets: ["id", "name", "kind", "symbol", "isin", "currency", "priceSource", "goalId", "planExcluded", "taxCountry", "createdAt"],
   properties: ["id", "name", "address", "purchaseDate", "purchasePrice", "purchaseCosts", "note", "createdAt"],
   mortgages: ["id", "propertyId", "lender", "principal", "rateType", "ratePct", "termMonths", "firstPaymentDate", "createdAt"],
   txs: ["id", "date", "type", "accountId", "assetId", "quantity", "price", "amount", "currency", "fxRate", "fee", "feeCurrency", "taxSource", "taxHome", "toAccountId", "toAssetId", "toQuantity", "note", "createdAt"],
@@ -34,7 +34,7 @@ const DEL = { accounts: "delAccount", goals: "delGoal", assets: "delAsset", prop
  */
 const ADDED: Partial<Record<Entity, Record<string, unknown>>> = {
   accounts: { country: "ES", trackCash: false },
-  assets: { planExcluded: false, goalId: null },
+  assets: { planExcluded: false, goalId: null, taxCountry: undefined },
 };
 
 /**

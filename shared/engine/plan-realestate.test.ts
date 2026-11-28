@@ -146,3 +146,18 @@ describe("hipoteca", () => {
     expect([...equitySeries([], [today])]).toEqual([0]);
   });
 });
+
+describe("fase 4: hipoteca", () => {
+  it("una revisión del tipo respeta el plazo que dejó una amortización que redujo plazo", () => {
+    const terms = { principal: 100000, ratePct: 3, termMonths: 240, firstPaymentDate: "2024-01-05" };
+    const pay = buildSchedule(terms, [{ date: "2025-01-10", type: "early_repayment", amount: 30000, mode: "reduce_term", ratePct: null }]);
+    const withRate = buildSchedule(terms, [
+      { date: "2025-01-10", type: "early_repayment", amount: 30000, mode: "reduce_term", ratePct: null },
+      { date: "2026-01-01", type: "rate_change", amount: null, mode: null, ratePct: 3 },
+    ]);
+    // Revisar al mismo tipo no cambia nada: ni la cuota ni el número de cuotas.
+    const cuotas = (rows: typeof pay) => rows.filter((r) => r.kind === "payment").length;
+    expect(cuotas(withRate)).toBe(cuotas(pay));
+    expect(cuotas(pay)).toBeLessThan(240);
+  });
+});

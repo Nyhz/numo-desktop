@@ -144,7 +144,7 @@ export function Informes() {
           <Kpi priv label="Retenciones" note={<>origen <Priv>{eur(t.taxSourceEur)}</Priv> · España <Priv>{eur(t.taxHomeEur)}</Priv></>}>
             {eur(t.taxSourceEur + t.taxHomeEur)}
           </Kpi>
-          <Kpi priv label="Comisiones y gastos">
+          <Kpi priv label="Otros gastos" note={<>compraventa <Priv>{eur(t.tradeFeesEur)}</Priv>, ya en cada venta</>}>
             {eur(t.feesEur)}
           </Kpi>
         </Kpis>

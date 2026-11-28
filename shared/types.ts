@@ -98,6 +98,8 @@ export type Asset = {
   goalId: string | null;
   /** Fuera del plan: no cuenta en ningún bloque ni en el total repartido (p. ej. un plan de pensiones). */
   planExcluded: boolean;
+  /** País donde se retienen sus dividendos, si no es el del ISIN (un ADR, por ejemplo). */
+  taxCountry?: string | null;
   createdAt: string;
 };
 

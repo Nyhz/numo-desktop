@@ -520,7 +520,7 @@ export function App() {
     return (
       <div data-tauri-drag-region className="flex h-full flex-col items-center justify-center gap-3 bg-bg p-10 text-center">
         <div className="wide text-[18px] font-semibold">No se pudo abrir la base de datos</div>
-        <p className="selectable max-w-lg text-ink2">{error}</p>
+        <p className="selectable max-w-lg whitespace-pre-line text-ink2">{error}</p>
         <p className="max-w-lg text-[12px] text-mute">Tus datos no se han modificado. Cierra la app y vuelve a abrirla; si se repite, restaura una copia de la carpeta «copias».</p>
       </div>
     );

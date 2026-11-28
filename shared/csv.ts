@@ -375,6 +375,7 @@ export function planImport(rows: ImportRow[], state: AppState): ImportPlan {
             priceSource: resolveSource(source, ref),
       goalId: null,
       planExcluded: false,
+      taxCountry: null,
     });
   };
   for (const r of rows) {
