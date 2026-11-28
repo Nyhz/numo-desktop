@@ -162,7 +162,14 @@ function useBootCount(target: number): number | null {
       setValue(k < 1 ? from + (target - from) * (1 - (1 - k) ** 3) : null);
       if (k < 1) id = requestAnimationFrame(tick);
     });
-    return () => cancelAnimationFrame(id);
+    // Si la cuenta se corta antes de acabar (en el arranque corto la fase de datos dura lo mismo
+    // que ella y pasa a «done» antes del último fotograma), la cifra vuelve al dato. Si no, se
+    // quedaría fija en un valor intermedio: no seguiría a los precios nuevos ni volvería animada
+    // al quitar el cursor del gráfico.
+    return () => {
+      cancelAnimationFrame(id);
+      setValue(null);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- solo se lanza al entrar en la fase de datos
   }, [phase]);
   // Mientras la app espera detrás de la carga se enseña el valor anterior; después, la cuenta.
