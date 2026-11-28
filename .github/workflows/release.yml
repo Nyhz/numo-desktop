@@ -146,9 +146,44 @@ jobs:
     name: Hacer pública la versión
     needs: [preparar, compilar]
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RELEASE_ID: ${{ needs.preparar.outputs.release_id }}
+      TAG: ${{ needs.preparar.outputs.tag }}
     steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
+      # tauri-action escribe en `latest.json` la dirección de cada instalador en la API de
+      # GitHub (api.github.com/…/assets/<id>), que sin cuenta admite unas 60 peticiones por
+      # hora y que algunas redes bloquean. Se cambia por la descarga directa de siempre
+      # (github.com/…/releases/download/<etiqueta>/<archivo>). Las firmas no cambian: firman
+      # el archivo, no su dirección. Se hace con la versión aún en borrador, así ninguna app
+      # llega a ver el `latest.json` antiguo.
+      - name: Enlaces de descarga directos en latest.json
         run: |
-          gh api -X PATCH "repos/${{ github.repository }}/releases/${{ needs.preparar.outputs.release_id }}" \
+          gh api "repos/$REPO/releases/$RELEASE_ID" > version.json
+          latest_id=$(jq -r '.assets[] | select(.name == "latest.json") | .id' version.json)
+          gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$latest_id" > descargado.json
+          mkdir subir
+          jq --slurpfile version version.json --arg base "https://github.com/$REPO/releases/download/$TAG/" '
+            ($version[0].assets | map({key: (.id | tostring), value: .name}) | from_entries) as $nombres
+            | .platforms |= map_values(.url |= (
+                (split("/") | last) as $id
+                | if $nombres[$id] then $base + ($nombres[$id] | @uri)
+                  else error("latest.json apunta a un archivo que no está en la versión: " + .) end))
+          ' descargado.json > subir/latest.json
+          jq -r '.platforms | to_entries[] | "\(.key): \(.value.url)"' subir/latest.json
+          gh release upload "$TAG" subir/latest.json --clobber -R "$REPO"
+
+      - name: Hacer pública
+        run: |
+          gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" \
             -F draft=false -f make_latest=true --jq .html_url
+
+      # Ya pública, cada enlace tiene que descargar algo; si no, que el fallo se vea aquí y
+      # no en las apps instaladas.
+      - name: Comprobar los enlaces
+        run: |
+          curl -fsSL "https://github.com/$REPO/releases/download/$TAG/latest.json" -o comprobar.json
+          jq -r '.platforms[].url' comprobar.json | sort -u | while read -r url; do
+            curl -fsSIL -o /dev/null -w "%{http_code} $url\n" "$url"
+          done
