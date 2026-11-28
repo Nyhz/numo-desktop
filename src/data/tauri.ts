@@ -137,6 +137,12 @@ const CASCADE: Partial<Record<Op["op"], Array<[Entity, string, string]>>> = {
   ],
 };
 
+/** Marca de un cambio local: la hora de ahora o, si ya hay una igual o posterior, un milisegundo más. */
+export const MONOTONIC_STAMP = `INSERT INTO sync_stamps (entity, id, at, deleted) VALUES (?1, ?2, ?3, ?4)
+  ON CONFLICT(entity, id) DO UPDATE SET
+    at = CASE WHEN excluded.at > sync_stamps.at THEN excluded.at ELSE strftime('%Y-%m-%dT%H:%M:%fZ', sync_stamps.at, '+0.001 seconds') END,
+    deleted = excluded.deleted`;
+
 function toStatements(ops: Op[]): Statement[] {
   const out: Statement[] = [];
   const now = new Date().toISOString();
@@ -151,10 +157,18 @@ function toStatements(ops: Op[]): Statement[] {
           params: [stamp.id, stamp.at],
         });
       }
-      out.push({
-        sql: "INSERT INTO sync_stamps (entity, id, at, deleted) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(entity, id) DO UPDATE SET at = excluded.at, deleted = excluded.deleted",
-        params: [stamp.entity, stamp.id, stamp.at, stamp.deleted ? 1 : 0],
-      });
+      out.push(
+        "at" in o && o.at
+          ? // Lo que llega de otro equipo trae su hora.
+            {
+              sql: "INSERT INTO sync_stamps (entity, id, at, deleted) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(entity, id) DO UPDATE SET at = excluded.at, deleted = excluded.deleted",
+              params: [stamp.entity, stamp.id, stamp.at, stamp.deleted ? 1 : 0],
+            }
+          : // Un cambio hecho aquí queda siempre por delante del último conocido de ese
+            // registro, aunque el reloj de otro equipo vaya adelantado: si no, una
+            // corrección hecha aquí perdería contra lo que ese equipo firmó «en el futuro».
+            { sql: MONOTONIC_STAMP, params: [stamp.entity, stamp.id, stamp.at, stamp.deleted ? 1 : 0] },
+      );
     }
     switch (o.op) {
       case "putAccount":

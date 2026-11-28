@@ -9,11 +9,10 @@ import { MonthHeatmap, RepartoRing, ReturnBars, treeGroups, type TreeItem } from
 import { BENCHMARK, benchmarkReturns } from "../data/benchmark.ts";
 import { ensureBenchmark, rangeBase, useApp, useBenchmark, useInvested, type Derived } from "../data/store.ts";
 import { dateShort, eur, eurAxis, eurSigned, num, pctSigned, seriesColor } from "../lib/format.ts";
-import type { Point } from "../../shared/types.ts";
 import { openDialog } from "../ui/dialogs.ts";
 import { usePrivate } from "../ui/privacy.ts";
 import { BigMoney, Btn, Card, Empty, HeaderSlot, Money, Num, Pills, Priv, toneOf } from "../ui/kit.tsx";
-import { KIND_ORDER, PeriodPills, RANGE_PHRASE, Welcome, kindColor, kindLabel } from "./common.tsx";
+import { KIND_ORDER, PeriodPills, RANGE_SHORT, Welcome, kindColor, kindLabel } from "./common.tsx";
 
 type Mode = "valor" | "pat" | "cuenta" | "tipo" | "rent";
 /**
@@ -21,6 +20,37 @@ type Mode = "valor" | "pat" | "cuenta" | "tipo" | "rent";
  * (latente y realizado); al lado, el resto en una lista de nombre y cifra, con
  * las cifras alineadas. Si la tarjeta se estrecha, la lista pasa debajo.
  */
+/**
+ * De qué está hecho el patrimonio: una barra con lo que pesa cada parte y, debajo
+ * de cada tramo, su nombre y su cifra. Todo en tonos del color de acento, de más a
+ * menos intenso, en el orden en que llegan las partes.
+ */
+const SPLIT_TONES = ["var(--acc)", "color-mix(in oklab, var(--acc) 55%, var(--bg))", "color-mix(in oklab, var(--acc) 28%, var(--bg))"];
+function NetSplit({ parts }: { parts: Array<{ label: string; value: number; title?: string }> }) {
+  const shown = parts.map((p, i) => ({ ...p, tone: SPLIT_TONES[i]! })).filter((p) => p.value > 0.5);
+  if (shown.length < 2) return null;
+  // Cada etiqueta, bajo su tramo, pero nunca más estrecha que su cifra.
+  const cols = shown.map((p) => `minmax(max-content, ${Math.max(1, Math.round(p.value))}fr)`).join(" ");
+  return (
+    <div className="mt-4 w-full max-w-[620px] tabular-nums">
+      {/* La barra, siempre proporcional; las etiquetas se acomodan debajo. */}
+      <div className="flex h-1.5 gap-[3px]">
+        {shown.map((p) => (
+          <span key={p.label} className="min-w-[3px] rounded-[3px]" style={{ background: p.tone, flex: `${p.value} 1 0` }} />
+        ))}
+      </div>
+      <div className="mt-2 grid gap-x-[3px]" style={{ gridTemplateColumns: cols }}>
+        {shown.map((p, i) => (
+          <span key={p.label} className={`flex min-w-0 flex-col gap-0.5 whitespace-nowrap ${i === shown.length - 1 ? "items-end pl-3" : "pr-3"}`} title={p.title}>
+            <span className="text-[11.5px] text-mute">{p.label}</span>
+            <span className="priv text-[14.5px] font-semibold">{eur(p.value, 0)}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function KeyFigures(p: {
   gain: number;
   invested: number;
@@ -93,36 +123,6 @@ function KeyFigures(p: {
       </div>
     </section>
   );
-}
-
-/**
- * Rentabilidad del índice de referencia en cada año, en el mismo tramo que la
- * cartera: el primer año desde que empieza la cartera, el último hasta hoy.
- * Null el año para el que no hay cierres del índice.
- */
-function benchByYear(points: Point[] | null, start: string, today: string, years: number[]): Map<number, number | null> | null {
-  if (!points?.length) return null;
-  // Último cierre en la fecha o antes.
-  const close = (date: string): number | null => {
-    let lo = 0;
-    let hi = points.length - 1;
-    if (points[0]![0] > date) return null;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (points[mid]![0] <= date) lo = mid;
-      else hi = mid - 1;
-    }
-    return points[lo]![1];
-  };
-  const out = new Map<number, number | null>();
-  for (const y of years) {
-    const from = `${y - 1}-12-31` > start ? `${y - 1}-12-31` : start;
-    const to = `${y}-12-31` < today ? `${y}-12-31` : today;
-    const a = close(from);
-    const b = close(to);
-    out.set(y, a && b ? b / a - 1 : null);
-  }
-  return out;
 }
 
 /** «Qué tienes»: cada posición en su tipo de activo, y el fondo de emergencia aparte. */
@@ -301,10 +301,6 @@ export function Resumen() {
   const currencies = useMemo(() => treeGroups(currencyItems(d)), [d]);
   const session = useMemo(() => sessionChange(d.positions), [d.positions]);
   const months = useMemo(() => monthlyReturns(tl), [tl]);
-  const benchYears = useMemo(
-    () => (tl.n ? benchByYear(bench, isoOf(tl.start), d.today, [...new Set(months.map((m) => +m.month.slice(0, 4)))]) : null),
-    [bench, tl, d.today, months],
-  );
 
   // (Antes de cualquier salida anticipada: los hooks han de llamarse siempre en el mismo orden.)
   const counted = useBootCount(tl.n ? tl.total[tl.n - 1]! : 0);
@@ -355,40 +351,41 @@ export function Resumen() {
               {net ? "Patrimonio neto" : "Valor de la cartera"} · {dateShort(dates[at]!)}
             </div>
             <BigMoney value={portfolioAt + homesAt + reserveAt} snap={hover != null || counted != null} />
-            {net && (
-              <div className="mt-1.5 text-[13.5px] text-ink2">
-                cartera <Priv>{eur(portfolioAt)}</Priv>
-                {reserve && (
+            {/* La variación del periodo, pegada a la cifra. Qué mide cada cifra, al pasar el cursor. */}
+            <div
+              className="mt-1.5 flex min-h-5 flex-wrap items-baseline gap-x-2.5 gap-y-1"
+              title="Ganancia y rentabilidad de la cartera en el periodo, sin contar lo que has aportado (rentabilidad ponderada por tiempo). La TIR sí tiene en cuenta cuándo entró cada aportación, y solo se calcula con tres meses o más."
+            >
+              <span className="inline-flex items-baseline gap-1.5 text-[15px] font-semibold tabular-nums" style={{ color: toneOf(stats.gain) }}>
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden className="self-center" style={{ transform: stats.gain < 0 ? "rotate(180deg)" : undefined }}>
+                  <path d="M5 1l4 7H1z" fill="currentColor" />
+                </svg>
+                <span className="priv">
+                  <Num value={stats.gain} format={eurSigned} />
+                </span>
+                <span className="font-medium opacity-85" style={{ color: toneOf(stats.twr, 0.00005) }}>
+                  <Num value={stats.twr} format={pctSigned} />
+                </span>
+              </span>
+              <span className="text-[12.5px] text-mute">
+                {RANGE_SHORT[range]}
+                {stats.xirr != null && (
                   <>
-                    {" "}
-                    · fondo de emergencia <Priv>{eur(reserveAt)}</Priv>
+                    {" · TIR "}
+                    <span style={{ color: toneOf(stats.xirr) }}>{pctSigned(stats.xirr)}</span> anual
                   </>
                 )}
-                {withHomes && (
-                  <>
-                    {" "}
-                    · inmuebles <Priv>{eur(homesAt)}</Priv> <span className="text-mute">que ya son tuyos</span>
-                  </>
-                )}
-              </div>
-            )}
-            <div className="mt-1.5 flex min-h-5 items-baseline gap-2.5 text-[13.5px]">
-              <span className="priv font-[550]" style={{ color: toneOf(stats.gain) }}>
-                <Num value={stats.gain} format={eurSigned} />
-              </span>
-              <span style={{ color: toneOf(stats.twr, 0.00005) }}>
-                <Num value={stats.twr} format={pctSigned} />
-              </span>
-              {/* Lo justo a la vista; qué mide cada cifra, al pasar el cursor. */}
-              <span
-                className="text-mute"
-                title="Ganancia y rentabilidad de la cartera en el periodo, sin contar lo que has aportado (rentabilidad ponderada por tiempo). La TIR sí tiene en cuenta cuándo entró cada aportación, y solo se calcula con tres meses o más."
-              >
-                {net ? "la cartera, " : ""}
-                {RANGE_PHRASE[range]}
-                {stats.xirr != null && ` · TIR ${pctSigned(stats.xirr)} anual`}
               </span>
             </div>
+            {net && (
+              <NetSplit
+                parts={[
+                  { label: "Cartera", value: portfolioAt },
+                  ...(withHomes ? [{ label: "Inmuebles", value: homesAt }] : []),
+                  ...(reserve ? [{ label: "Fondo", value: reserveAt, title: "Fondo de emergencia" }] : []),
+                ]}
+              />
+            )}
           </div>
           <HeroLegend rows={legend} />
         </div>
@@ -447,7 +444,7 @@ export function Resumen() {
             </span>
           }
         >
-          <MonthHeatmap months={months} bench={benchYears} benchLabel={BENCHMARK.label} />
+          <MonthHeatmap months={months} />
         </Card>
       </div>
     </div>

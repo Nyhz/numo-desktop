@@ -69,7 +69,9 @@ export async function runSmoke(): Promise<void> {
     const parsed = parseTxCsv(txsToCsv(demo));
     check("el CSV de ejemplo se analiza sin errores", parsed.errors.length === 0, `${parsed.rows.length} filas`);
     const imported = await importPlan(planImport(parsed.rows, getApp().loaded.state));
-    check("importar el CSV", imported.ok, imported.ok ? `${imported.value} operaciones` : imported.error);
+    check("importar el CSV", imported.ok, imported.ok ? `${imported.value.imported} operaciones` : imported.error);
+    const again = await importPlan(planImport(parsed.rows, getApp().loaded.state));
+    check("reimportar el mismo CSV no duplica nada", again.ok && again.value.imported === 0 && again.value.skipped === demo.txs.length, again.ok ? `${again.value.skipped} saltadas` : again.error);
     const big = await backend.load();
     check("todo lo importado está en disco", big.state.txs.length === 2 + demo.txs.length && big.state.accounts.length === 2 + demo.accounts.length);
 
@@ -123,6 +125,15 @@ export async function runSmoke(): Promise<void> {
     const refused = await setSyncPassword("");
     const kept = (await backend.syncRead(dir)).find((f) => f.name === "equipo-prueba.json");
     check("sin contraseña no se publica junto a archivos cifrados", !refused.ok && /Tercero/.test(refused.error) && !!kept?.sealed, refused.ok ? "sincronizó" : refused.error);
+
+    // Relojes: lo que llegó firmado «en el futuro» no gana a una corrección hecha aquí.
+    if (acct.ok) {
+      const future = "2099-01-01T00:00:00.000Z";
+      await backend.apply([{ op: "putAccount", row: acct.value, at: future }]);
+      await saveAccount({ name: "Prueba corregida", institution: "", kind: "broker", currency: "EUR", trackCash: false, archived: false }, acct.value.id);
+      const st = (await backend.stamps()).find((x) => x.entity === "accounts" && x.id === acct.value.id);
+      check("un cambio local queda por delante de lo firmado en el futuro", st?.at === "2099-01-01T00:00:00.001Z", st?.at);
+    }
 
     // Red: tipos de cambio del BCE a través del núcleo nativo.
     try {

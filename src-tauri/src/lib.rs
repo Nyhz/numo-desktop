@@ -63,7 +63,10 @@ const SECRET_PREFIX: &str = "secret:";
 
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
 
+/// Copias diarias que se conservan.
 const BACKUPS_KEPT: usize = 14;
+/// Copias que se conservan de cada clase de las otras (antes de sincronizar, antes de restaurar…).
+const LABELLED_KEPT: usize = 10;
 
 struct Db {
     conn: Mutex<Connection>,
@@ -153,21 +156,65 @@ fn daily_backup(conn: &Connection, db_path: &Path) {
         }
         conn.execute("VACUUM INTO ?1", [file.to_string_lossy().as_ref()])
             .map_err(err)?;
-        let mut old: Vec<PathBuf> = fs::read_dir(&dir)
-            .map_err(err)?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "db"))
-            .collect();
-        old.sort();
-        let excess = old.len().saturating_sub(BACKUPS_KEPT);
-        for p in old.into_iter().take(excess) {
-            let _ = fs::remove_file(p);
-        }
+        prune_backups(&dir);
         Ok(())
     };
     if let Err(e) = run() {
         eprintln!("[numo] no se pudo crear la copia diaria: {e}");
     }
+}
+
+/// Clase de una copia por su nombre: `None` para las diarias
+/// (`numo-2026-11-27.db`), la etiqueta para las demás
+/// (`numo-2026-11-27-antes-de-sincronizar-1764233640.db`). Lo que no siga el
+/// patrón no es una copia automática y no se toca.
+fn backup_class(name: &str) -> Option<Option<String>> {
+    let stem = name.strip_prefix("numo-")?.strip_suffix(".db")?;
+    let date = stem.get(..10)?;
+    let ok_date = date.len() == 10 && date.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
+    if !ok_date {
+        return None;
+    }
+    let rest = &stem[10..];
+    if rest.is_empty() {
+        return Some(None);
+    }
+    let rest = rest.strip_prefix('-')?;
+    let (label, secs) = rest.rsplit_once('-')?;
+    if label.is_empty() || secs.is_empty() || !secs.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(Some(label.to_owned()))
+}
+
+/// Deja las 14 copias diarias más recientes y las 10 últimas de cada clase de las
+/// demás: unas cuantas copias «antes de sincronizar» en un día ya no se llevan
+/// por delante las diarias.
+fn prune_backups(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut groups: std::collections::BTreeMap<Option<String>, Vec<(String, PathBuf)>> = Default::default();
+    for e in entries.filter_map(Result::ok) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(class) = backup_class(&name) {
+            groups.entry(class).or_default().push((name, e.path()));
+        }
+    }
+    for (class, mut files) in groups {
+        // Por fecha y, dentro de un día, por la marca de tiempo del nombre.
+        files.sort_by(|a, b| sort_key(&a.0).cmp(&sort_key(&b.0)));
+        let keep = if class.is_none() { BACKUPS_KEPT } else { LABELLED_KEPT };
+        let excess = files.len().saturating_sub(keep);
+        for (_, p) in files.into_iter().take(excess) {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+fn sort_key(name: &str) -> (String, u64) {
+    let secs = name.strip_suffix(".db").and_then(|s| s.rsplit_once('-')).and_then(|(_, n)| n.parse().ok()).unwrap_or(0);
+    (name.get(5..15).unwrap_or("").to_owned(), secs)
 }
 
 /// La app se llamó de otra manera hasta la 0.3 y guardaba sus datos en otra
@@ -577,7 +624,15 @@ fn write_sync_file(dir: &str, name: &str, text: &str, password: Option<&str>) ->
     };
     let dir = PathBuf::from(dir);
     fs::create_dir_all(&dir).map_err(err)?;
-    fs::write(dir.join(name), content).map_err(|e| format!("No se pudo escribir en la carpeta compartida: {e}"))
+    // Se escribe aparte y se sustituye de golpe: el cliente de la nube nunca sube
+    // un archivo a medias. El temporal no tiene nombre de archivo de sincronización.
+    let tmp = dir.join(format!(".{name}.tmp"));
+    let fail = |e: std::io::Error| format!("No se pudo escribir en la carpeta compartida: {e}");
+    fs::write(&tmp, content).map_err(fail)?;
+    fs::rename(&tmp, dir.join(name)).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        fail(e)
+    })
 }
 
 // Fuera del hilo principal: derivar la clave tarda un instante a propósito.
@@ -613,9 +668,10 @@ fn labelled_backup(conn: &Connection, db_path: &Path, label: &str) -> CmdResult<
     let dir = db_path.parent().map(|p| p.join("copias")).ok_or("Sin carpeta de datos")?;
     fs::create_dir_all(&dir).map_err(err)?;
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(err)?.as_secs();
-    // El nombre empieza como las copias diarias para que la limpieza las trate igual.
+    let label = if label.is_empty() { "copia".to_owned() } else { label };
     let file = dir.join(format!("numo-{}-{label}-{secs}.db", today_utc()));
     conn.execute("VACUUM INTO ?1", [file.to_string_lossy().as_ref()]).map_err(err)?;
+    prune_backups(&dir);
     Ok(())
 }
 
@@ -847,7 +903,20 @@ fn smoke_done(app: AppHandle, ok: bool, report: String) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // Una sola Numo a la vez: dos sobre la misma base de datos se pisarían las
+    // ediciones. Abrirla otra vez trae al frente la ventana que ya está abierta.
+    // Tiene que ser el primer plugin. Con otra carpeta de datos (pruebas) no aplica.
+    if std::env::var_os("NUMO_DATA_DIR").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.webview_windows().values().next() {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -891,6 +960,47 @@ pub fn run() {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn backups_are_pruned_per_class_and_dailies_survive_a_busy_day() {
+        let dir = std::env::temp_dir().join(format!("numo-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for d in 1..=20 {
+            fs::write(dir.join(format!("numo-2026-10-{d:02}.db")), "").unwrap();
+        }
+        // Un día con muchas sincronizaciones.
+        for i in 0..25 {
+            fs::write(dir.join(format!("numo-2026-10-20-antes-de-sincronizar-{}.db", 1_000 + i)), "").unwrap();
+        }
+        fs::write(dir.join("numo-2026-10-20-antes-de-restaurar-5.db"), "").unwrap();
+        fs::write(dir.join("mi-copia.db"), "").unwrap();
+        prune_backups(&dir);
+        let names: Vec<String> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let daily = names.iter().filter(|n| backup_class(n) == Some(None)).count();
+        let sync: Vec<&String> = names.iter().filter(|n| n.contains("sincronizar")).collect();
+        assert_eq!(daily, 14);
+        assert!(names.contains(&"numo-2026-10-07.db".to_owned()) && !names.contains(&"numo-2026-10-06.db".to_owned()));
+        assert_eq!(sync.len(), 10);
+        assert!(names.contains(&"numo-2026-10-20-antes-de-sincronizar-1024.db".to_owned()));
+        assert!(!names.contains(&"numo-2026-10-20-antes-de-sincronizar-1014.db".to_owned()));
+        assert!(names.contains(&"numo-2026-10-20-antes-de-restaurar-5.db".to_owned()));
+        assert!(names.contains(&"mi-copia.db".to_owned()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shared_file_is_replaced_whole() {
+        let dir = std::env::temp_dir().join(format!("numo-atomic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let d = dir.to_string_lossy().into_owned();
+        write_sync_file(&d, "equipo-a.json", "uno", None).unwrap();
+        write_sync_file(&d, "equipo-a.json", "dos", None).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("equipo-a.json")).unwrap(), "dos");
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().filter_map(Result::ok).collect();
+        assert_eq!(left.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn memory_db() -> Connection {
         let mut conn = Connection::open_in_memory().unwrap();

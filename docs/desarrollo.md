@@ -34,6 +34,13 @@ Una idea manda sobre todo lo demás: **solo se guarda lo que tú registras** (cu
 - **Ojo**: las de las bolsas y fundinfo no son APIs documentadas, sino los servicios que usan sus propias webs; pueden cambiar sin aviso. Por eso existen el respaldo y la pantalla Activos.
 - **Modo privado**: es solo visual. `src/ui/privacy.ts` marca `<html data-private>` y el CSS desenfoca lo que lleve la clase `.priv`; una cifra nueva hay que marcarla.
 - **Sincronización**: la lógica está en `src/data/sync.ts` (pura, con pruebas de varios equipos simulados); el núcleo nativo solo lee y escribe los archivos, y los cifra si hay contraseña.
+  - Por registro gana el cambio más reciente. Un cambio hecho aquí se firma siempre por delante del último conocido de ese registro (`MONOTONIC_STAMP` en `tauri.ts`), aunque otro equipo tenga el reloj adelantado.
+  - Los precios viajan con dos marcas en `meta`: `history:<activo>` (cuándo se rehízo el histórico; el más reciente sustituye a los demás) y `pricemarks:<activo>` (precios puestos o quitados a mano; por fecha gana lo último).
+  - Los campos que una versión anterior no publicaba (`ADDED` en `sync.ts`) conservan el valor local.
+  - Todas las escrituras pasan por una cola (`exclusive` en `store.ts`); lo que llega de otro equipo se decide y se aplica dentro de ella.
+  - El archivo compartido se escribe en un temporal y se sustituye de golpe.
+- **Copias de seguridad**: en `copias/`, junto a la base de datos. Se conservan las 14 diarias más recientes y las 10 últimas de cada otra clase (antes de sincronizar, antes de restaurar).
+- **Una sola instancia**: abrir Numo otra vez trae al frente la ventana abierta (no aplica con `NUMO_DATA_DIR`).
 - **Token de Indexa y contraseña de la sincronización**: se guardan en la tabla `meta` con el prefijo `secret:`; el núcleo nativo los usa y la interfaz solo sabe si existen.
 - **Datos de otra carpeta**: `NUMO_DATA_DIR=/otra/carpeta` usa otra carpeta de datos (pruebas). Hasta la 0.3 la app tenía otro nombre y otra carpeta de datos; la primera vez que se abre copia esa base de datos a la nueva y no toca la antigua.
 

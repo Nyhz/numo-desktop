@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Account, Asset, Goal, Mortgage, Property, PropertyValuation, Tx } from "../../shared/types.ts";
 import { EMPTY_STATE, reduce, type Loaded, type Op, type Stamp } from "./backend.ts";
-import { buildSnapshot, mergeSnapshots, parseSnapshot, restampRestored, sealedDevice, snapshotBody, stampOps, SYNC_FORMAT, type Snapshot } from "./sync.ts";
+import { buildSnapshot, HISTORY_KEY, mergeSnapshots, parseSnapshot, restampRestored, sealedDevice, snapshotBody, stampOps, stampPriceOps, SYNC_FORMAT, type Snapshot } from "./sync.ts";
 
 // Dos (o tres) equipos de mentira: cada uno con su estado y sus marcas de tiempo,
 // que solo se comunican publicando y leyendo archivos, como en la app.
@@ -15,16 +15,22 @@ class Equipo {
   }
   /** El usuario hace algo en este equipo en el momento `at`. */
   hace(at: string, ...ops: Op[]) {
+    ops = stampPriceOps(ops, this.loaded.meta, at);
     this.stamps = stampOps(this.stamps, ops, at, this.loaded.state);
+    this.loaded = reduce(this.loaded, ops);
+  }
+  /** Pone (o quita, con null) un precio a mano. */
+  ponePrecio(at: string, assetId: string, date: string, close: number | null) {
+    const ops: Op[] = stampPriceOps([close == null ? { op: "delPrice", assetId, date } : { op: "prices", assetId, points: [[date, close]] }], this.loaded.meta, at, [{ assetId, date }]);
     this.loaded = reduce(this.loaded, ops);
   }
   /** El archivo que deja en la carpeta, tal como lo leería otro equipo. */
   publica(): Snapshot {
-    return parseSnapshot(JSON.stringify(buildSnapshot(this.loaded.state, this.stamps, { id: this.name, name: this.name }, "2026-12-01T00:00:00.000Z")))!;
+    return parseSnapshot(JSON.stringify(buildSnapshot(this.loaded.state, this.stamps, { id: this.name, name: this.name }, "2026-12-01T00:00:00.000Z", this.loaded.meta)))!;
   }
   /** Lee lo de los demás y aplica lo que toque. Devuelve cuántos cambios hubo. */
   trae(...otros: Equipo[]) {
-    const merge = mergeSnapshots(this.loaded.state, this.stamps, otros.map((o) => o.publica()));
+    const merge = mergeSnapshots(this.loaded.state, this.stamps, otros.map((o) => o.publica()), this.loaded.meta, "2026-12-01T00:00:00.000Z");
     this.stamps = stampOps(this.stamps, merge.ops, "2099-01-01T00:00:00.000Z", this.loaded.state);
     this.loaded = reduce(this.loaded, merge.ops);
     this.avisos = merge.skipped;
@@ -224,5 +230,78 @@ describe("restaurar una copia con la sincronización activa", () => {
     expect(mac.s.txs.map((x) => x.id)).toEqual(["compra"]);
     pc.trae(mac);
     expect(pc.s.txs.map((x) => x.id)).toEqual(["compra"]);
+  });
+});
+
+describe("fase 2: lo que se perdía, se pisaba o volvía", () => {
+  it("un histórico rehecho (otra divisa, otro código) sustituye al viejo en todos los equipos, y el viejo no vuelve", () => {
+    const mac = conDatos("mac");
+    const pc = new Equipo("pc");
+    pc.trae(mac);
+    // En el Mac se corrige la divisa: se vacía el histórico y se baja el bueno.
+    mac.hace(t(5), { op: "prices", assetId: "etf", points: [], replace: true });
+    mac.hace(t(5), { op: "prices", assetId: "etf", points: [["2026-11-04", 50]] });
+    // El PC aún tiene el viejo y lo publica: el Mac no se lo trae.
+    mac.trae(pc);
+    expect(mac.s.prices.etf).toEqual([["2026-11-04", 50]]);
+    // El PC sustituye el suyo por el nuevo.
+    pc.trae(mac);
+    expect(pc.s.prices.etf).toEqual([["2026-11-04", 50]]);
+    expect(pc.loaded.meta[HISTORY_KEY("etf")]).toBe(t(5));
+    expect(mac.trae(pc).ops).toEqual([]);
+  });
+
+  it("un precio quitado a mano no vuelve, y uno corregido a mano llega con su valor", () => {
+    const mac = conDatos("mac");
+    const pc = new Equipo("pc");
+    pc.trae(mac);
+    mac.ponePrecio(t(5), "etf", "2026-11-03", null);
+    mac.trae(pc);
+    expect(mac.s.prices.etf).toEqual([["2026-11-02", 10]]);
+    pc.trae(mac);
+    expect(pc.s.prices.etf).toEqual([["2026-11-02", 10]]);
+    // Ya existía el precio del día 2 en los dos: se corrige en el PC y llega al Mac.
+    pc.ponePrecio(t(6), "etf", "2026-11-02", 12);
+    mac.trae(pc);
+    expect(mac.s.prices.etf).toEqual([["2026-11-02", 12]]);
+    // Y si después se vuelve a poner el del día 3, vuelve a estar en los dos.
+    mac.ponePrecio(t(7), "etf", "2026-11-03", 11.5);
+    pc.trae(mac);
+    expect(pc.s.prices.etf).toEqual([["2026-11-02", 12], ["2026-11-03", 11.5]]);
+  });
+
+  it("un equipo con una versión antigua no devuelve a su valor por defecto lo que no conoce", () => {
+    const mac = conDatos("mac");
+    mac.hace(t(2), { op: "putAccount", row: { ...account("cuenta"), country: "IE" } });
+    const pc = new Equipo("pc");
+    pc.trae(mac);
+    // El PC, sin actualizar, renombra la cuenta y la publica sin país.
+    pc.hace(t(4), { op: "putAccount", row: { ...pc.s.accounts[0]!, name: "Renombrada" } });
+    const snap = pc.publica();
+    const old = JSON.parse(JSON.stringify(snap)) as Snapshot;
+    for (const a of old.records.accounts) delete (a as Record<string, unknown>).country;
+    const parsed = parseSnapshot(JSON.stringify(old))!;
+    const merge = mergeSnapshots(mac.s, mac.stamps, [parsed], mac.loaded.meta);
+    const put = merge.ops.find((o) => o.op === "putAccount");
+    expect(put && "row" in put && put.row).toMatchObject({ name: "Renombrada", country: "IE" });
+  });
+
+  it("dos hipotecas del mismo inmueble que llegan de dos equipos no bloquean: queda la más reciente", () => {
+    const mac = new Equipo("mac");
+    mac.hace(t(1), { op: "putProperty", row: property("piso") });
+    const pc = new Equipo("pc");
+    const otro = new Equipo("otro");
+    pc.trae(mac);
+    otro.trae(mac);
+    pc.hace(t(3), { op: "putMortgage", row: mortgage("h-pc", "piso") });
+    otro.hace(t(4), { op: "putMortgage", row: mortgage("h-otro", "piso") });
+    mac.trae(pc, otro);
+    expect(mac.s.mortgages.map((m) => m.id)).toEqual(["h-otro"]);
+  });
+
+  it("avisa si otro equipo tiene el reloj adelantado", () => {
+    const mac = conDatos("mac");
+    const merge = mergeSnapshots(EMPTY_STATE, [], [mac.publica()], {}, "2026-11-30T23:00:00.000Z");
+    expect(merge.clocks).toEqual([{ device: "mac", minutes: 60 }]);
   });
 });

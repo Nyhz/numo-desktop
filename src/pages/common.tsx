@@ -26,6 +26,17 @@ export const RANGE_PHRASE: Record<RangeKey, string> = {
   ALL: "desde el inicio",
 };
 
+/** El periodo en dos palabras, para la cabecera del Resumen. */
+export const RANGE_SHORT: Record<RangeKey, string> = {
+  "1M": "último mes",
+  "3M": "3 meses",
+  "6M": "6 meses",
+  YTD: "este año",
+  "1A": "12 meses",
+  "3A": "3 años",
+  ALL: "desde el inicio",
+};
+
 /** Selector de periodo, centrado bajo el gráfico al que afecta. */
 export function PeriodPills() {
   const range = useApp((s) => s.range);

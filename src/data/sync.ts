@@ -27,6 +27,46 @@ const FIELDS: Record<Entity, readonly string[]> = {
 const PUT = { accounts: "putAccount", goals: "putGoal", assets: "putAsset", properties: "putProperty", mortgages: "putMortgage", txs: "putTx", mortgageEvents: "putMortgageEvent", valuations: "putValuation", filings: "putFiling" } as const;
 const DEL = { accounts: "delAccount", goals: "delGoal", assets: "delAsset", properties: "delProperty", mortgages: "delMortgage", txs: "delTx", mortgageEvents: "delMortgageEvent", valuations: "delValuation", filings: "delFiling" } as const;
 
+/**
+ * Campos que alguna versión anterior no publicaba, con el valor que toman si el
+ * registro es nuevo aquí. Si ya existía, se conserva el valor de este equipo: un
+ * equipo sin actualizar no puede pisar lo que no conoce.
+ */
+const ADDED: Partial<Record<Entity, Record<string, unknown>>> = {
+  accounts: { country: "ES", trackCash: false },
+  assets: { planExcluded: false, goalId: null },
+};
+
+/**
+ * Marca de cuándo se rehízo el histórico de precios de un activo (al cambiarle la
+ * divisa o el código, o al reescalarlo por un split). El histórico rehecho más
+ * reciente sustituye a los demás en todos los equipos.
+ */
+export const HISTORY_KEY = (assetId: string) => `history:${assetId}`;
+/**
+ * Precios puestos o quitados a mano: fecha → [cuándo, 1 si se quitó]. Por cada
+ * fecha gana lo último que se hizo en cualquier equipo; un precio quitado no vuelve.
+ */
+export const MARKS_KEY = (assetId: string) => `pricemarks:${assetId}`;
+export type PriceMarks = Record<string, [at: string, deleted: 0 | 1]>;
+export const readMarks = (raw: string | undefined): PriceMarks => {
+  try {
+    const v = JSON.parse(raw ?? "{}") as unknown;
+    if (!v || typeof v !== "object") return {};
+    const out: PriceMarks = {};
+    for (const [d, m] of Object.entries(v)) if (Array.isArray(m) && typeof m[0] === "string" && (m[1] === 0 || m[1] === 1)) out[d] = [m[0], m[1]];
+    return out;
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * Un equipo con el reloj adelantado firmaría sus cambios en el futuro y siempre
+ * ganaría. Lo que llega con una fecha posterior a esta tolerancia se avisa.
+ */
+export const CLOCK_SKEW_MS = 5 * 60_000;
+
 type Row = Record<string, unknown> & { id: string };
 type Stamped = Row & { _at: string };
 export type Snapshot = {
@@ -38,12 +78,16 @@ export type Snapshot = {
   /** Históricos de precios y splits: algunas fuentes solo dan el último valor. */
   prices: Record<string, Point[]>;
   splits: Record<string, Point[]>;
+  /** Cuándo se rehizo cada histórico (ver HISTORY_KEY). Falta en versiones anteriores. */
+  history: Record<string, string>;
+  /** Precios puestos o quitados a mano (ver MARKS_KEY). Falta en versiones anteriores. */
+  marks: Record<string, PriceMarks>;
 };
 
 const rowsOf = (state: AppState, entity: Entity): Row[] => state[entity] as unknown as Row[];
 
 /** Lo que este equipo publica para los demás. */
-export function buildSnapshot(state: AppState, stamps: Stamp[], device: { id: string; name: string }, now: string): Snapshot {
+export function buildSnapshot(state: AppState, stamps: Stamp[], device: { id: string; name: string }, now: string, meta: Record<string, string> = {}): Snapshot {
   const at = new Map(stamps.map((s) => [`${s.entity}:${s.id}`, s]));
   const records = {} as Record<Entity, Stamped[]>;
   for (const entity of ENTITIES) {
@@ -64,6 +108,11 @@ export function buildSnapshot(state: AppState, stamps: Stamp[], device: { id: st
     tombstones: stamps.filter((s) => s.deleted && !live.has(`${s.entity}:${s.id}`)).map(({ entity, id, at: when }) => ({ entity, id, at: when })),
     prices: keep(state.prices),
     splits: keep(state.splits),
+    history: Object.fromEntries(state.assets.flatMap((a) => (meta[HISTORY_KEY(a.id)] ? [[a.id, meta[HISTORY_KEY(a.id)]!]] : []))),
+    marks: Object.fromEntries(state.assets.flatMap((a) => {
+      const m = readMarks(meta[MARKS_KEY(a.id)]);
+      return Object.keys(m).length ? [[a.id, m]] : [];
+    })),
   };
 }
 
@@ -91,12 +140,12 @@ export function parseSnapshot(text: string): Snapshot | null {
   if (!raw || typeof raw !== "object" || typeof raw.format !== "number" || !raw.device?.id || !raw.records) return null;
   if (raw.format > SYNC_FORMAT) throw new Error(`«${raw.device.name || "Otro equipo"}» usa una versión más nueva de Numo. Actualiza la app en este equipo para sincronizar.`);
   const records = {} as Record<Entity, Stamped[]>;
-  // Hasta la 0.5 las cuentas no tenían país: las de un equipo sin actualizar se leen como españolas.
-  for (const a of Array.isArray(raw.records.accounts) ? raw.records.accounts : []) if (a && a.country === undefined) a.country = "ES";
   for (const entity of ENTITIES) {
     const list = Array.isArray(raw.records[entity]) ? raw.records[entity] : [];
     // Solo se aceptan registros completos: con todos sus campos y su marca de tiempo.
-    records[entity] = list.filter((r): r is Stamped => !!r && typeof r.id === "string" && typeof r._at === "string" && FIELDS[entity].every((f) => r[f] !== undefined));
+    // Los campos que una versión anterior no conocía pueden faltar (ver ADDED).
+    const added = ADDED[entity] ?? {};
+    records[entity] = list.filter((r): r is Stamped => !!r && typeof r.id === "string" && typeof r._at === "string" && FIELDS[entity].every((f) => r[f] !== undefined || f in added));
   }
   // Hasta la 0.4 había un tipo de cuenta «banco». Si otro equipo aún lo publica, se lee como
   // lo que hace la migración: fondo de emergencia si no tiene inversiones, bróker si las tiene.
@@ -107,8 +156,12 @@ export function parseSnapshot(text: string): Snapshot | null {
   }
   // Lo publique quien lo publique, solo el fondo de emergencia lleva efectivo.
   for (const account of records.accounts) account.trackCash = holdsCash(account.kind as AccountKind);
+  const history: Record<string, string> = {};
+  if (raw.history && typeof raw.history === "object") for (const [id, at] of Object.entries(raw.history)) if (typeof at === "string") history[id] = at;
+  const marks: Record<string, PriceMarks> = {};
+  if (raw.marks && typeof raw.marks === "object") for (const [id, m] of Object.entries(raw.marks)) marks[id] = readMarks(JSON.stringify(m));
   const tombstones = (Array.isArray(raw.tombstones) ? raw.tombstones : []).filter((t) => t && (ENTITIES as readonly string[]).includes(t.entity) && typeof t.id === "string" && typeof t.at === "string");
-  return { format: raw.format, device: { id: String(raw.device.id), name: String(raw.device.name ?? "") }, writtenAt: String(raw.writtenAt ?? ""), records, tombstones, prices: series(raw.prices), splits: series(raw.splits) };
+  return { format: raw.format, device: { id: String(raw.device.id), name: String(raw.device.name ?? "") }, writtenAt: String(raw.writtenAt ?? ""), records, tombstones, prices: series(raw.prices), splits: series(raw.splits), history, marks };
 }
 
 /** De qué equipo es un archivo cifrado que aquí no se puede abrir: su nombre va fuera del cifrado. */
@@ -129,6 +182,8 @@ export type MergeResult = {
   deleted: number;
   /** Registros que no se han podido traer, con el motivo. */
   skipped: string[];
+  /** Equipos cuyo reloj va adelantado, con cuántos minutos. */
+  clocks: Array<{ device: string; minutes: number }>;
 };
 
 type Version = { at: string; row: Row | null };
@@ -138,9 +193,14 @@ type Version = { at: string; row: Row | null };
  * que hay que aplicar aquí. Registro a registro gana el cambio más reciente (un
  * borrado es un cambio más); en caso de empate se conserva lo local.
  */
-export function mergeSnapshots(state: AppState, stamps: Stamp[], remotes: Snapshot[]): MergeResult {
+export function mergeSnapshots(state: AppState, stamps: Stamp[], remotes: Snapshot[], meta: Record<string, string> = {}, now = new Date().toISOString()): MergeResult {
   const stampOf = new Map(stamps.map((s) => [`${s.entity}:${s.id}`, s]));
   const skipped: string[] = [];
+  const clocks: MergeResult["clocks"] = [];
+  for (const snap of remotes) {
+    const ahead = Date.parse(snap.writtenAt) - Date.parse(now);
+    if (ahead > CLOCK_SKEW_MS) clocks.push({ device: snap.device.name || "Otro equipo", minutes: Math.round(ahead / 60_000) });
+  }
 
   // 1. La versión ganadora de cada registro que algún otro equipo conoce.
   const winners = new Map<Entity, Map<string, Version>>();
@@ -164,10 +224,17 @@ export function mergeSnapshots(state: AppState, stamps: Stamp[], remotes: Snapsh
       for (const t of snap.tombstones) if (t.entity === entity) offer(t.id, { at: t.at, row: null });
     }
     // Solo interesan las que son más recientes que lo que hay aquí.
+    const added = ADDED[entity] ?? {};
     for (const [id, v] of best) {
       const cur = mine.get(id);
       if (cur && cur.at >= v.at) best.delete(id);
       else if (!cur && !v.row) best.set(id, v); // borrado de algo que aquí nunca existió: se anota igualmente
+      else if (v.row) {
+        // Lo que el otro equipo no publica (no lo conoce su versión) se queda como está aquí.
+        let row = v.row;
+        for (const [f, dflt] of Object.entries(added)) if (row[f] === undefined) row = { ...row, [f]: cur?.row && cur.row[f] !== undefined ? cur.row[f] : dflt };
+        v.row = row;
+      }
     }
     winners.set(entity, best);
   }
@@ -190,6 +257,19 @@ export function mergeSnapshots(state: AppState, stamps: Stamp[], remotes: Snapsh
 
   // Hipotecas: una por inmueble. Si dos equipos crearon una distinta, se queda la más reciente.
   const extraDels: Op[] = [];
+  // Primero entre las que llegan: de dos del mismo inmueble, solo la más reciente.
+  const byProperty = new Map<string, [string, Version]>();
+  for (const [id, v] of [...winners.get("mortgages")!]) {
+    if (!v.row) continue;
+    const pid = v.row.propertyId as string;
+    const other = byProperty.get(pid);
+    if (!other) byProperty.set(pid, [id, v]);
+    else if (other[1].at >= v.at) drop("mortgages", id, "Una hipoteca de otro equipo se ha descartado: el inmueble ya tiene otra más reciente.");
+    else {
+      drop("mortgages", other[0], "Una hipoteca de otro equipo se ha descartado: el inmueble ya tiene otra más reciente.");
+      byProperty.set(pid, [id, v]);
+    }
+  }
   for (const [id, v] of [...winners.get("mortgages")!]) {
     if (!v.row) continue;
     const rival = [...local.get("mortgages")!].find(([otherId, o]) => otherId !== id && o.row && o.row.propertyId === v.row!.propertyId && winners.get("mortgages")!.get(otherId)?.row !== null);
@@ -245,28 +325,82 @@ export function mergeSnapshots(state: AppState, stamps: Stamp[], remotes: Snapsh
     }
   }
 
-  // 4. Precios y splits: se suman los días que aquí faltan (los que ya hay no se tocan).
+  // 4. Precios y splits. Por activo, manda el histórico rehecho más recientemente
+  // (ver HISTORY_KEY): si es de otro equipo, sustituye al de aquí; si el de aquí es
+  // más nuevo, lo de los equipos con el viejo no se trae. Entre históricos de la
+  // misma edad se suman los días que aquí faltan. Encima, los precios puestos o
+  // quitados a mano (MARKS_KEY): por cada fecha gana lo último que se hizo.
   const assets = result("assets");
-  const morePrices = new Map<string, Map<string, number>>();
-  const moreSplits = new Map<string, Map<string, number>>();
-  for (const snap of remotes) {
-    for (const [kind, source, target] of [["prices", snap.prices, morePrices], ["splits", snap.splits, moreSplits]] as const) {
-      for (const [assetId, pts] of Object.entries(source)) {
-        if (!assets.has(assetId)) continue;
-        const have = new Set((state[kind][assetId] ?? []).map(([d]) => d));
-        for (const [d, v] of pts) {
-          if (have.has(d)) continue;
-          if (!target.has(assetId)) target.set(assetId, new Map());
-          target.get(assetId)!.set(d, v);
+  const EPOCH_AT = EPOCH;
+  for (const assetId of assets) {
+    const localAt = meta[HISTORY_KEY(assetId)] || EPOCH_AT;
+    const offers = remotes.filter((r) => r.prices[assetId]?.length || r.splits[assetId]?.length || r.history[assetId] || r.marks[assetId]);
+    if (!offers.length) continue;
+    const newest = offers.reduce((m, r) => ((r.history[assetId] || EPOCH_AT) > m ? r.history[assetId] || EPOCH_AT : m), localAt);
+    const replace = newest > localAt;
+    const peers = offers.filter((r) => (r.history[assetId] || EPOCH_AT) === newest);
+
+    // Las marcas a mano: la más reciente de cada fecha, de aquí o de fuera.
+    const localMarks = readMarks(meta[MARKS_KEY(assetId)]);
+    const marks: PriceMarks = { ...localMarks };
+    const markFrom = new Map<string, Snapshot>();
+    for (const r of offers) {
+      for (const [d, m] of Object.entries(r.marks[assetId] ?? {})) {
+        if (!marks[d] || m[0] > marks[d]![0]) {
+          marks[d] = m;
+          markFrom.set(d, r);
         }
       }
     }
-  }
-  for (const [assetId, pts] of morePrices) ops.push({ op: "prices", assetId, points: [...pts].sort((a, b) => a[0].localeCompare(b[0])) });
-  // Los splits se guardan como lista completa por activo.
-  for (const [assetId, pts] of moreSplits) ops.push({ op: "splits", assetId, points: [...(state.splits[assetId] ?? []), ...pts].sort((a, b) => a[0].localeCompare(b[0])) });
+    const gone = new Set(Object.entries(marks).filter(([, m]) => m[1] === 1).map(([d]) => d));
 
-  return { ops, pulled, deleted, skipped };
+    const have = new Map(replace ? [] : (state.prices[assetId] ?? []));
+    const add = new Map<string, number>();
+    for (const r of peers) for (const [d, v] of r.prices[assetId] ?? []) if (!have.has(d) && !add.has(d) && !gone.has(d)) add.set(d, v);
+    // Un precio puesto a mano en otro equipo después que lo de aquí: su valor.
+    for (const [d, r] of markFrom) {
+      if (marks[d]![1] === 1) continue;
+      const v = (r.prices[assetId] ?? []).find(([day]) => day === d)?.[1];
+      if (v != null && have.get(d) !== v) add.set(d, v);
+    }
+    if (replace) {
+      // Lo de aquí que se quedó a mano y es más reciente que el histórico nuevo, se conserva.
+      for (const [d, v] of state.prices[assetId] ?? []) if (!add.has(d) && !gone.has(d) && localMarks[d] && localMarks[d]![1] === 0 && localMarks[d]![0] > newest) add.set(d, v);
+      ops.push({ op: "prices", assetId, points: [...add].sort((x, y) => x[0].localeCompare(y[0])), replace: true });
+      ops.push({ op: "meta", key: HISTORY_KEY(assetId), value: newest });
+    } else {
+      if (add.size) ops.push({ op: "prices", assetId, points: [...add].sort((x, y) => x[0].localeCompare(y[0])) });
+      for (const d of gone) if (have.has(d) && markFrom.has(d)) ops.push({ op: "delPrice", assetId, date: d });
+    }
+    if (markFrom.size) ops.push({ op: "meta", key: MARKS_KEY(assetId), value: JSON.stringify(marks) });
+
+    // Splits: lista completa por activo. Con un histórico rehecho, los del histórico nuevo.
+    const base = replace ? [] : (state.splits[assetId] ?? []);
+    const days = new Map(base);
+    for (const r of peers) for (const [d, v] of r.splits[assetId] ?? []) if (!days.has(d)) days.set(d, v);
+    if (replace || days.size !== base.length) ops.push({ op: "splits", assetId, points: [...days].sort((x, y) => x[0].localeCompare(y[0])) });
+  }
+
+  return { ops, pulled, deleted, skipped, clocks };
+}
+
+/**
+ * Añade a unos cambios hechos aquí las marcas que viajan con los precios: cuándo
+ * se rehízo un histórico (un `prices` con `replace`, o splits reescritos con él) y
+ * cuándo se puso o quitó un precio a mano (`manual`, las fechas tocadas a mano).
+ */
+export function stampPriceOps(ops: Op[], meta: Record<string, string>, now: string, manual: Array<{ assetId: string; date: string }> = []): Op[] {
+  const extra: Op[] = [];
+  for (const o of ops) if (o.op === "prices" && o.replace) extra.push({ op: "meta", key: HISTORY_KEY(o.assetId), value: now });
+  const byAsset = new Map<string, PriceMarks>();
+  for (const { assetId, date } of manual) {
+    const marks = byAsset.get(assetId) ?? readMarks(meta[MARKS_KEY(assetId)]);
+    const removed = ops.some((o) => o.op === "delPrice" && o.assetId === assetId && o.date === date);
+    marks[date] = [now, removed ? 1 : 0];
+    byAsset.set(assetId, marks);
+  }
+  for (const [assetId, marks] of byAsset) extra.push({ op: "meta", key: MARKS_KEY(assetId), value: JSON.stringify(marks) });
+  return extra.length ? [...ops, ...extra] : ops;
 }
 
 /** Qué registro toca un cambio, y si lo deja vivo o borrado. Nulo si no es un registro del usuario. */
@@ -325,13 +459,19 @@ export function stampOps(stamps: Stamp[], ops: Op[], now: string, state: AppStat
 export function restampRestored(before: AppState, beforeStamps: Stamp[], restored: AppState, now: string): Op[] {
   const puts: Op[] = [];
   const dels: Op[] = [];
+  // Por delante de lo último conocido de cada registro, aunque viniera firmado «en el futuro».
+  const known = new Map(beforeStamps.map((st) => [`${st.entity}:${st.id}`, st.at]));
+  const after = (entity: Entity, id: string) => {
+    const k = known.get(`${entity}:${id}`);
+    return k && k >= now ? new Date(Date.parse(k) + 1).toISOString() : now;
+  };
   for (const entity of ENTITIES) {
     const kept = new Set(rowsOf(restored, entity).map((r) => r.id));
-    for (const row of rowsOf(restored, entity)) puts.push({ op: PUT[entity], row, at: now } as Op);
+    for (const row of rowsOf(restored, entity)) puts.push({ op: PUT[entity], row, at: after(entity, row.id) } as Op);
     const gone = new Set<string>();
     for (const row of rowsOf(before, entity)) if (!kept.has(row.id)) gone.add(row.id);
     for (const st of beforeStamps) if (st.entity === entity && !st.deleted && !kept.has(st.id)) gone.add(st.id);
-    for (const id of gone) dels.push({ op: DEL[entity], id, at: now } as Op);
+    for (const id of gone) dels.push({ op: DEL[entity], id, at: after(entity, id) } as Op);
   }
   // Primero los borrados, de los que dependen a aquellos de los que dependen; después, lo restaurado.
   return [...dels.reverse(), ...puts];

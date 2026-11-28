@@ -183,10 +183,10 @@ function longestStreak(months: Array<{ month: string; ret: number }>): { len: nu
 
 /**
  * Rentabilidad mes a mes como mapa de calor: una fila por año y una celda por mes,
- * más intensa cuanto más se movió. A la derecha, el año entero y el índice de
- * referencia en el mismo periodo; debajo, el resumen de todos los meses.
+ * más intensa cuanto más se movió. A la derecha, el año entero; debajo, el
+ * resumen de todos los meses, de lado a lado.
  */
-export function MonthHeatmap({ months, bench, benchLabel }: { months: Array<{ month: string; ret: number }>; bench: Map<number, number | null> | null; benchLabel: string }) {
+export function MonthHeatmap({ months }: { months: Array<{ month: string; ret: number }> }) {
   const byYear = new Map<number, Array<number | null>>();
   for (const { month, ret } of months) {
     const y = +month.slice(0, 4);
@@ -194,7 +194,7 @@ export function MonthHeatmap({ months, bench, benchLabel }: { months: Array<{ mo
     byYear.get(y)![+month.slice(5, 7) - 1] = ret;
   }
   const years = [...byYear.keys()].sort((a, b) => b - a);
-  const cols = "44px repeat(12, minmax(0, 1fr)) 84px 104px";
+  const cols = "44px repeat(12, minmax(0, 1fr)) 92px";
   const positive = months.filter((m) => m.ret > 0.0005).length;
   const best = months.reduce<(typeof months)[number] | null>((b, m) => (!b || m.ret > b.ret ? m : b), null);
   const worst = months.reduce<(typeof months)[number] | null>((b, m) => (!b || m.ret < b.ret ? m : b), null);
@@ -221,13 +221,11 @@ export function MonthHeatmap({ months, bench, benchLabel }: { months: Array<{ mo
           </span>
         ))}
         <span className="text-right">Año</span>
-        <span className="text-right">{benchLabel}</span>
       </div>
       <div className="flex flex-col gap-1.5">
         {years.map((y) => {
           const row = byYear.get(y)!;
           const total = row.reduce<number>((acc, r) => acc * (1 + (r ?? 0)), 1) - 1;
-          const index = bench?.get(y) ?? null;
           return (
             <div key={y} className="grid items-center gap-1.5" style={{ gridTemplateColumns: cols }}>
               <span className="text-[12.5px] text-ink2">{y}</span>
@@ -251,25 +249,13 @@ export function MonthHeatmap({ months, bench, benchLabel }: { months: Array<{ mo
                   {heatText(total)} %
                 </span>
               </div>
-              <div className="text-right leading-tight">
-                {index == null ? (
-                  <span className="text-[12.5px] text-mute">—</span>
-                ) : (
-                  <>
-                    <div className="text-[12.5px] text-ink2 tabular-nums">{heatText(index)} %</div>
-                    <div className="text-[11px] tabular-nums" style={{ color: tone(total - index) }} title={`Diferencia con ${benchLabel}, en puntos porcentuales`}>
-                      {heatText(total - index)} pp
-                    </div>
-                  </>
-                )}
-              </div>
             </div>
           );
         })}
       </div>
       {months.length > 0 && best && worst && (
-        <div className="mt-4 grid gap-6 border-t border-line pt-3.5" style={{ gridTemplateColumns: "1.4fr repeat(4, minmax(0, 1fr))" }}>
-          <div className="min-w-0">
+        <div className="mt-4 flex justify-between gap-6 border-t border-line pt-3.5">
+          <div className="min-w-0 basis-[24%]">
             <div className="text-[12px] text-mute">Meses en positivo</div>
             <div className="mt-[3px] text-[19px] font-[550] whitespace-nowrap" style={{ fontStretch: "106%" }}>
               {positive} <span className="text-[12.5px] font-normal text-mute">de {months.length}</span>

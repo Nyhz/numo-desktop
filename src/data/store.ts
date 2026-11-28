@@ -32,7 +32,7 @@ import { BENCH_KEY, exampleBenchmark, parseBenchmark, syncBenchmark } from "./be
 import { browserBackend } from "./browser.ts";
 import { makeDemo } from "./demo.ts";
 import { dueAssets, fxOn, indexaStatus, syncMarket, type SyncIssue, type SyncProgress } from "./market.ts";
-import { buildSnapshot, mergeSnapshots, parseSnapshot, restampRestored, sealedDevice, snapshotBody, stampOf, type Snapshot } from "./sync.ts";
+import { buildSnapshot, mergeSnapshots, parseSnapshot, restampRestored, sealedDevice, snapshotBody, stampOf, stampPriceOps, type Snapshot } from "./sync.ts";
 import { tauriBackend } from "./tauri.ts";
 
 export const backend: Backend = "__TAURI_INTERNALS__" in window ? tauriBackend : browserBackend;
@@ -151,14 +151,32 @@ const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = (error: string): Result<never> => ({ ok: false, error });
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+// Todas las escrituras van en fila: una edición tuya nunca se cruza con lo que se
+// está aplicando de otro equipo (que se decide y se aplica dentro de la fila).
+let queue: Promise<unknown> = Promise.resolve();
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => {});
+  return run;
+}
+
 /** Guarda los cambios y, solo si se han guardado, actualiza lo que se ve. */
-async function commit(ops: Op[]): Promise<void> {
+function commit(ops: Op[], manualPrices: Array<{ assetId: string; date: string }> = []): Promise<void> {
+  if (!ops.length) return Promise.resolve();
+  return exclusive(() => commitNow(ops, manualPrices));
+}
+
+/** `commit` sin esperar turno: solo desde dentro de `exclusive`. */
+async function commitNow(ops: Op[], manualPrices: Array<{ assetId: string; date: string }> = []): Promise<void> {
   if (!ops.length) return;
   if (s.demo) return set({ demo: reduce(s.demo, ops) });
+  // Lo hecho aquí lleva sus marcas de precios; lo que llega de otro equipo trae las suyas.
+  if (!applyingRemote) ops = stampPriceOps(ops, s.loaded.meta, new Date().toISOString(), manualPrices);
   await backend.apply(ops);
   set({ loaded: reduce(s.loaded, ops) });
   // Lo que cambia el usuario se publica para sus otros equipos (lo que llega de ellos, no).
-  if (!applyingRemote && ops.some((o) => stampOf(o, "") != null || o.op === "delPrice")) publishSoon();
+  const shared = (o: Op) => stampOf(o, "") != null || o.op === "delPrice" || (o.op === "meta" && /^(history|pricemarks):/.test(o.key));
+  if (!applyingRemote && ops.some(shared)) publishSoon();
 }
 
 async function attempt<T>(fn: () => Promise<T>): Promise<Result<T>> {
@@ -215,17 +233,40 @@ export function sync(force: boolean): Promise<void> {
   if (running) return force ? running.then(() => sync(true)) : running;
   running = doSync(force).finally(() => {
     running = null;
+    if (rerun) {
+      rerun = false;
+      void sync(false);
+    }
   });
   return running;
 }
+let rerun = false;
+
+/** Activos cuyo origen de precios ha cambiado (o que ya no existen) entre dos estados. */
+function changedAssets(before: AppState, after: AppState): Set<string> {
+  const now = new Map(after.assets.map((a) => [a.id, a]));
+  const out = new Set<string>();
+  for (const a of before.assets) {
+    const b = now.get(a.id);
+    if (!b || b.priceSource !== a.priceSource || b.symbol !== a.symbol || b.isin !== a.isin || b.currency !== a.currency) out.add(a.id);
+  }
+  return out;
+}
+const touches = (o: Op, ids: Set<string>): boolean =>
+  ((o.op === "prices" || o.op === "splits" || o.op === "delPrice") && ids.has(o.assetId)) || (o.op === "meta" && [...ids].some((id) => o.key.endsWith(`:asset:${id}`) || o.key.endsWith(`:${id}`)));
 
 async function doSync(force: boolean): Promise<void> {
   set({ syncing: true });
   try {
     const { state, meta } = s.loaded;
     const { ops, issues } = await syncMarket(state, meta, backend.httpGet, force, (progress) => set({ progress }), heldAssets(state));
-    await commit(ops);
+    // Un activo corregido (o borrado) mientras se descargaba: lo bajado es del código
+    // viejo. Se descarta y, al terminar, se vuelve a actualizar.
+    const changed = changedAssets(state, s.loaded.state);
+    const kept = changed.size ? ops.filter((o) => !touches(o, changed)) : ops;
+    await commit(kept);
     set({ issues });
+    if (changed.size) rerun = true;
   } catch (e) {
     set({ issues: [{ what: "Datos de mercado", message: message(e) }] });
   } finally {
@@ -337,27 +378,32 @@ async function doSyncDevices(): Promise<Result<{ pulled: number; deleted: number
     // Sin contraseña aquí no se publica nada: sería dejar en claro lo que el otro equipo cifra.
     if (locked.length && !sealed) throw new Error(`${locked.join(", ")} cifra sus archivos. Pon aquí la misma contraseña para sincronizar (Ajustes → Sincronización entre equipos → Cifrado).`);
     const remotes: Snapshot[] = [];
+    // Un archivo con nombre de Numo que no se entiende se avisa: puede ser uno dañado.
+    const unreadable: string[] = [];
     for (const f of files) {
       if (f.name === own || f.locked) continue;
       const snap = parseSnapshot(f.text);
       if (snap) remotes.push(snap);
+      else unreadable.push(`El archivo «${f.name}» de la carpeta compartida no se puede leer (¿dañado o a medio copiar?). Lo que traiga ese equipo no llega hasta que se arregle.`);
     }
-    let stamps = await backend.stamps();
-    const merge = mergeSnapshots(s.loaded.state, stamps, remotes);
-    if (merge.ops.length) {
+    // Decidir y aplicar, en la fila de escrituras: nada se cuela entre medias.
+    const { merge, stamps } = await exclusive(async () => {
+      const before = await backend.stamps();
+      const merge = mergeSnapshots(s.loaded.state, before, remotes, s.loaded.meta);
+      if (!merge.ops.length) return { merge, stamps: before };
       // Antes de aplicar borrados o muchos cambios de golpe se guarda una copia.
       if (merge.deleted > 0 || merge.pulled > 25) await backend.backupNow("antes-de-sincronizar");
       applyingRemote = true;
       try {
-        await commit(merge.ops);
+        await commitNow(merge.ops);
       } finally {
         applyingRemote = false;
       }
-      stamps = await backend.stamps();
-    }
+      return { merge, stamps: await backend.stamps() };
+    });
     // Solo se reescribe el archivo propio si su contenido ha cambiado, o si hay que cifrarlo o descifrarlo.
     const now = new Date().toISOString();
-    const snapshot = buildSnapshot(s.loaded.state, stamps, device, now);
+    const snapshot = buildSnapshot(s.loaded.state, stamps, device, now, s.loaded.meta);
     const previous = files.find((f) => f.name === own);
     let same = false;
     try {
@@ -367,7 +413,7 @@ async function doSyncDevices(): Promise<Result<{ pulled: number; deleted: number
     }
     if (!same) await backend.syncWrite(dir, own, JSON.stringify(snapshot));
     await commit([{ op: "meta", key: "sync:last", value: now }]);
-    set({ devices: { busy: false, error: null, peers: remotes.map((r) => ({ name: r.device.name || "Otro equipo", writtenAt: r.writtenAt })), notes: merge.skipped } });
+    set({ devices: { busy: false, error: null, peers: remotes.map((r) => ({ name: r.device.name || "Otro equipo", writtenAt: r.writtenAt })), notes: [...unreadable, ...merge.clocks.map((c) => `El reloj de «${c.device}» va ${c.minutes} minutos adelantado. Ponlo en hora: los cambios hechos allí cuentan como más recientes de lo que son.`), ...merge.skipped] } });
     // Si han llegado activos nuevos, sus precios.
     if (merge.pulled) syncSoon();
     if (locked.length) throw new Error(`La contraseña de este equipo no abre los archivos de ${locked.join(", ")}: tiene que ser la misma en todos.`);
@@ -524,8 +570,12 @@ export async function saveSecret(name: Service, value: string): Promise<Result<s
     syncSoon();
     return ok(status);
   } catch (e) {
-    await put("").catch(() => {});
-    return fail(/40[13]/.test(message(e)) ? "El servicio rechaza esa clave; no se ha guardado" : `No se pudo comprobar la clave: ${message(e)}`);
+    // Solo se descarta si el servicio la rechaza. Sin conexión se queda guardada.
+    if (/40[13]/.test(message(e))) {
+      await put("").catch(() => {});
+      return fail("El servicio rechaza esa clave; no se ha guardado");
+    }
+    return ok(`Guardada, pero no se ha podido comprobar ahora (${message(e)}). Se usará en la próxima actualización.`);
   }
 }
 
@@ -613,11 +663,11 @@ export function removeAsset(id: string): Promise<Result> {
 
 export function setPrice(assetId: string, date: string, close: number | null): Promise<Result> {
   return attempt(() =>
-    commit([
-      close == null
-        ? { op: "delPrice", assetId, date }
-        : { op: "prices", assetId, points: [[date, close]] },
-    ]),
+    commit(
+      [close == null ? { op: "delPrice", assetId, date } : { op: "prices", assetId, points: [[date, close]] }],
+      // Queda anotado para los otros equipos: un precio quitado no vuelve.
+      [{ assetId, date }],
+    ),
   );
 }
 
