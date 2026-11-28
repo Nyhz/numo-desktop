@@ -1,55 +1,128 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { isoOf } from "../../shared/dates.ts";
 import { equitySeries, viewProperties } from "../../shared/engine/realestate.ts";
 import { monthlyReturns, netInvested, periodStats, returnIndex, sessionChange, totalsIn } from "../../shared/engine/timeline.ts";
 import { HeroChart, HeroLegend, bandModel, lineModel, stackModel, type HeroModel, type Row } from "../charts/hero.tsx";
 import { DrawdownCard } from "../charts/drawdown.tsx";
-import { MonthColumns, RepartoRing, ReturnBars, treeGroups, type TreeItem } from "../charts/viz.tsx";
+import { MonthHeatmap, RepartoRing, ReturnBars, treeGroups, type TreeItem } from "../charts/viz.tsx";
 import { BENCHMARK, benchmarkReturns } from "../data/benchmark.ts";
-import { exposureOf, REGION_LABEL, SECTOR_LABEL, sectorExposureOf, type RegionKey, type SectorKey, type StoredRegions } from "../data/regions.ts";
-import { ensureBenchmark, rangeBase, useApp, useBenchmark, useInvested, useRegions, type Derived } from "../data/store.ts";
+import { ensureBenchmark, rangeBase, useApp, useBenchmark, useInvested, type Derived } from "../data/store.ts";
 import { dateShort, eur, eurAxis, eurSigned, num, pctSigned, seriesColor } from "../lib/format.ts";
+import type { Point } from "../../shared/types.ts";
 import { openDialog } from "../ui/dialogs.ts";
 import { usePrivate } from "../ui/privacy.ts";
-import { BigMoney, Btn, Card, Empty, HeaderSlot, Kpi, Kpis, Money, Num, Pills, Priv, toneOf } from "../ui/kit.tsx";
+import { BigMoney, Btn, Card, Empty, HeaderSlot, Money, Num, Pills, Priv, toneOf } from "../ui/kit.tsx";
 import { KIND_ORDER, PeriodPills, RANGE_PHRASE, Welcome, kindColor, kindLabel } from "./common.tsx";
 
 type Mode = "valor" | "pat" | "cuenta" | "tipo" | "rent";
-/** Cómo se reparte «Dónde está tu dinero». */
-type Where = "Región" | "Divisa";
-
-const NO_BREAKDOWN = "Sin desglose";
-
 /**
- * Reparto por regiones de la cartera: cada ETF y fondo se parte según lo que lleva
- * dentro (Morningstar), cada acción va a la región de su país y las criptomonedas
- * y lo que no tiene desglose (renta fija, materias primas…) van aparte. Ni el
- * fondo de emergencia ni los inmuebles entran: no son dinero invertido.
+ * Cifras clave: la ganancia total manda, con lo aportado y en qué se reparte
+ * (latente y realizado); al lado, el resto en una lista de nombre y cifra, con
+ * las cifras alineadas. Si la tarjeta se estrecha, la lista pasa debajo.
  */
-function regionItems(d: Derived, regions: Map<string, StoredRegions>): TreeItem[] {
-  const items: TreeItem[] = [];
-  for (const p of d.positions) {
-    const ex = exposureOf(p.asset, regions.get(p.asset.id) ?? null);
-    if (ex.kind === "regions") {
-      for (const [r, w] of Object.entries(ex.weights)) items.push({ key: `${p.asset.id}|${r}`, name: p.asset.name, value: p.valueEur * w, group: REGION_LABEL[r as RegionKey] });
-    } else items.push({ key: p.asset.id, name: p.asset.name, value: p.valueEur, group: ex.kind === "crypto" ? "Cripto" : NO_BREAKDOWN });
-  }
-  // Sin saldos: el único efectivo que se lleva es el del fondo de emergencia, que no se invierte
-  // en ninguna región. Tampoco cuando el filtro de cuentas lo incluye.
-  return items;
+function KeyFigures(p: {
+  gain: number;
+  invested: number;
+  unrealized: number;
+  cost: number;
+  realized: number;
+  income: number;
+  session: { gainEur: number; pct: number };
+  xirr: number | null;
+  hidden: boolean;
+}) {
+  const color = (v: number | null) => (v == null || Math.abs(v) < 0.005 ? undefined : v > 0 ? "var(--up)" : "var(--down)");
+  const cashed = p.realized + p.income;
+  // La barra solo tiene sentido si las dos partes suman en el mismo sentido.
+  const split = p.unrealized >= 0 && cashed >= 0 && p.unrealized + cashed > 0;
+  const rows: Array<{ label: string; value: ReactNode; tone: number | null; pre?: string; hint?: string }> = [
+    { label: "Última sesión", value: <Money value={p.session.gainEur} signed dim="soft" />, tone: p.session.gainEur, hint: `${pctSigned(p.session.pct, 2)} por los precios de la última sesión` },
+    { label: "Aportado neto", value: <Priv><Num value={p.invested} format={(v) => eur(v, 0)} /></Priv>, tone: null, hint: "Lo que has metido menos lo que has sacado, desde el inicio" },
+    { label: "Plusvalía latente", value: <Money value={p.unrealized} signed dim="soft" />, tone: p.unrealized, pre: p.cost > 0 ? pctSigned(p.unrealized / p.cost) : undefined, hint: "Lo que ganan (o pierden) las posiciones abiertas; el porcentaje, sobre su coste" },
+    {
+      label: "Realizado y cobrado",
+      value: <Money value={cashed} signed dim="soft" />,
+      tone: cashed,
+      // El desglose va al pasar el cursor (y no en modo privado).
+      hint: p.hidden ? undefined : `Ventas ${eur(p.realized, 0)} · dividendos e intereses ${eur(p.income, 0)}, desde el inicio`,
+    },
+    { label: "TIR anualizada", value: p.xirr == null ? "—" : <Num value={p.xirr} format={pctSigned} />, tone: p.xirr, hint: p.xirr == null ? "Hace falta más historia para calcularla" : "Rentabilidad anual ponderada por el dinero, desde el inicio" },
+  ];
+  return (
+    <section className="@container card overflow-hidden">
+      <div className="grid grid-cols-[minmax(260px,340px)_minmax(0,1fr)] @max-[720px]:grid-cols-1">
+        <div className="flex min-w-0 flex-col gap-1.5 border-r border-line px-6 py-5 @max-[720px]:border-r-0 @max-[720px]:border-b">
+          <span className="text-[12px] text-mute">Ganancia total</span>
+          <span className="text-[34px] leading-[1.1] font-[550] tracking-[-0.02em] whitespace-nowrap" style={{ fontStretch: "106%", color: color(p.gain) }}>
+            <Money value={p.gain} signed dim="soft" />
+          </span>
+          <span className="text-[12.5px] text-ink2">
+            sobre <Priv>{eur(p.invested, 0)}</Priv> aportados
+            {p.invested > 0 && (
+              <>
+                {" · "}
+                <span style={{ color: color(p.gain) }}>{pctSigned(p.gain / p.invested)}</span>
+              </>
+            )}
+          </span>
+          {split && (
+            <div className="mt-2 flex h-1.5 gap-[2px] overflow-hidden rounded-[3px]" aria-hidden>
+              <span className="bg-up" style={{ flex: p.unrealized }} />
+              <span style={{ flex: cashed, background: "color-mix(in oklab, var(--up) 55%, var(--card))" }} />
+            </div>
+          )}
+          <span className="text-[11.5px] text-mute">
+            latente <Priv>{eurSigned(p.unrealized, 0)}</Priv> · realizado y cobrado <Priv>{eurSigned(cashed, 0)}</Priv>
+          </span>
+        </div>
+        <div className="grid content-center px-7 py-2 @max-[720px]:px-5" style={{ gridTemplateColumns: "minmax(0,1fr) max-content" }}>
+          {rows.map((r, i) => {
+            const line = i < rows.length - 1 ? "border-b border-line/60" : "";
+            return (
+              <div key={r.label} className="contents" title={r.hint}>
+                <span className={`truncate py-2.5 text-[12.5px] text-ink2 ${line}`}>{r.label}</span>
+                <span className={`py-2 pl-6 text-right text-[16px] font-semibold whitespace-nowrap tabular-nums ${line}`} style={{ color: color(r.tone) }}>
+                  {r.pre && <span className="pr-2 text-[12px] font-medium opacity-85">{r.pre}</span>}
+                  {r.value}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
 }
 
-/** «Por sectores»: solo la cartera; cada ETF y fondo según su reparto, cada acción en el suyo. */
-function sectorItems(d: Derived, regions: Map<string, StoredRegions>): TreeItem[] {
-  const items: TreeItem[] = [];
-  for (const p of d.positions) {
-    const ex = sectorExposureOf(p.asset, regions.get(p.asset.id) ?? null);
-    if (ex.kind === "sectors") {
-      for (const [k, w] of Object.entries(ex.weights)) items.push({ key: `${p.asset.id}|${k}`, name: p.asset.name, value: p.valueEur * w, group: SECTOR_LABEL[k as SectorKey] });
-    } else items.push({ key: p.asset.id, name: p.asset.name, value: p.valueEur, group: ex.kind === "crypto" ? "Cripto" : NO_BREAKDOWN });
+/**
+ * Rentabilidad del índice de referencia en cada año, en el mismo tramo que la
+ * cartera: el primer año desde que empieza la cartera, el último hasta hoy.
+ * Null el año para el que no hay cierres del índice.
+ */
+function benchByYear(points: Point[] | null, start: string, today: string, years: number[]): Map<number, number | null> | null {
+  if (!points?.length) return null;
+  // Último cierre en la fecha o antes.
+  const close = (date: string): number | null => {
+    let lo = 0;
+    let hi = points.length - 1;
+    if (points[0]![0] > date) return null;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (points[mid]![0] <= date) lo = mid;
+      else hi = mid - 1;
+    }
+    return points[lo]![1];
+  };
+  const out = new Map<number, number | null>();
+  for (const y of years) {
+    const from = `${y - 1}-12-31` > start ? `${y - 1}-12-31` : start;
+    const to = `${y}-12-31` < today ? `${y}-12-31` : today;
+    const a = close(from);
+    const b = close(to);
+    out.set(y, a && b ? b / a - 1 : null);
   }
-  return items;
+  return out;
 }
 
 /** «Qué tienes»: cada posición en su tipo de activo, y el fondo de emergencia aparte. */
@@ -66,7 +139,7 @@ function kindItems(d: Derived): TreeItem[] {
   return items;
 }
 
-/** «Dónde está tu dinero» por divisa: solo la cartera, cada posición en la divisa en que cotiza. */
+/** «Por divisa»: solo la cartera, cada posición en la divisa en que cotiza. */
 const currencyItems = (d: Derived): TreeItem[] => d.positions.map((p) => ({ key: p.asset.id, name: p.asset.name, value: p.valueEur, group: p.asset.currency }));
 
 /**
@@ -100,7 +173,6 @@ export function Resumen() {
   const hidden = usePrivate();
   const [, go] = useLocation();
   const [picked, setMode] = useState<Mode>("rent");
-  const [where, setWhere] = useState<Where>("Región");
   const [hover, setHover] = useState<{ src: number; k: number } | null>(null);
   const tl = d.timeline;
   // Con todas las cuentas a la vista, el Resumen es el del patrimonio: la cartera, el fondo
@@ -112,9 +184,10 @@ export function Resumen() {
   const mode: Mode = picked === "pat" && !net ? "valor" : picked;
   // El índice con el que se compara la rentabilidad se baja al abrir ese modo, sin esperar por él.
   const bench = useBenchmark(tl.n ? isoOf(tl.start) : null);
+  // También lo usa el mes a mes (cada año frente al índice): se pide siempre, como mucho una vez al día.
   useEffect(() => {
-    if (mode === "rent") ensureBenchmark();
-  }, [mode, tl.start, d.today]);
+    ensureBenchmark();
+  }, [tl.start, d.today]);
 
   const view = useMemo(() => {
     if (tl.n === 0) return null;
@@ -224,12 +297,14 @@ export function Resumen() {
     }
     return treeGroups(items);
   }, [d, homes, reserve]);
-  // «Dónde está tu dinero»: solo la cartera. El piso y el fondo de emergencia no dicen nada de dónde inviertes.
-  const regions = useRegions();
-  const places = useMemo(() => treeGroups(where === "Región" ? regionItems(d, regions) : currencyItems(d)), [d, where, regions]);
-  const sectors = useMemo(() => treeGroups(sectorItems(d, regions)), [d, regions]);
+  // «Por divisa»: solo la cartera. El piso y el fondo de emergencia no dicen nada de en qué divisa inviertes.
+  const currencies = useMemo(() => treeGroups(currencyItems(d)), [d]);
   const session = useMemo(() => sessionChange(d.positions), [d.positions]);
   const months = useMemo(() => monthlyReturns(tl), [tl]);
+  const benchYears = useMemo(
+    () => (tl.n ? benchByYear(bench, isoOf(tl.start), d.today, [...new Set(months.map((m) => +m.month.slice(0, 4)))]) : null),
+    [bench, tl, d.today, months],
+  );
 
   // (Antes de cualquier salida anticipada: los hooks han de llamarse siempre en el mismo orden.)
   const counted = useBootCount(tl.n ? tl.total[tl.n - 1]! : 0);
@@ -325,60 +400,28 @@ export function Resumen() {
         />
       </section>
 
-      <Kpis>
-        <Kpi label="Última sesión" note={`${pctSigned(session.pct, 2)} · por los precios`} tone={session.gainEur}>
-          <Money value={session.gainEur} signed dim="soft" />
-        </Kpi>
-        <Kpi priv label="Aportado neto" note="desde el inicio">
-          <Num value={invested[to]!} format={(v) => eur(v, 0)} />
-        </Kpi>
-        <Kpi label="Ganancia total" note="valor menos aportado" tone={all.gain}>
-          <Money value={all.gain} signed dim="soft" />
-        </Kpi>
-        <Kpi label="Plusvalía latente" note={cost > 0 ? `${pctSigned(unrealized / cost)} sobre el coste` : "sin posiciones"} tone={unrealized}>
-          <Money value={unrealized} signed dim="soft" />
-        </Kpi>
-        {/* El desglose no cabe en la nota sin partirla en dos líneas: va al pasar el cursor (y no en modo privado). */}
-        <Kpi
-          label="Realizado y cobrado"
-          note="ventas y rentas"
-          hint={hidden ? undefined : `Ventas ${eur(totals.realizedEur, 0)} · dividendos e intereses ${eur(totals.dividendsEur + totals.interestEur, 0)}, desde el inicio`}
-          tone={totals.realizedEur + totals.dividendsEur + totals.interestEur}
-        >
-          <Money value={totals.realizedEur + totals.dividendsEur + totals.interestEur} signed dim="soft" />
-        </Kpi>
-        <Kpi label="TIR anualizada" note={all.xirr == null ? "hace falta más historia" : "desde el inicio"} tone={all.xirr}>
-          {all.xirr == null ? "—" : <Num value={all.xirr} format={pctSigned} />}
-        </Kpi>
-      </Kpis>
+      <KeyFigures
+        gain={all.gain}
+        invested={invested[to]!}
+        unrealized={unrealized}
+        cost={cost}
+        realized={totals.realizedEur}
+        income={totals.dividendsEur + totals.interestEur}
+        session={session}
+        xirr={all.xirr}
+        hidden={hidden}
+      />
 
       <div className="grid gap-5" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))" }}>
         <Card title="Qué tienes" aside={<span className="text-mute">todo tu patrimonio</span>}>
           <RepartoRing groups={kinds} />
         </Card>
 
-        <Card
-          title="Dónde está tu dinero"
-          note={<Pills size="sm" label="Repartir por" value={where} onChange={setWhere} options={[["Región", "Región"], ["Divisa", "Divisa"]]} />}
-          aside={
-            <span className="text-mute" title={where === "Región" ? "Lo que hay dentro de cada ETF y fondo, según Morningstar; se actualiza una vez al mes" : undefined}>
-              solo la cartera
-            </span>
-          }
-        >
-          <RepartoRing groups={places} muted={[NO_BREAKDOWN]} empty="No hay posiciones abiertas." />
-        </Card>
-
-        {/* Seis tarjetas en tres parejas de alto parecido: el reparto, luego sectores y caídas, y las dos tablas largas juntas. */}
-        <Card title="Por sectores" aside={<span className="text-mute" title="Lo que hay dentro de cada ETF y fondo y el sector de cada acción, según Morningstar; se actualiza una vez al mes">solo la cartera</span>}>
-          <RepartoRing groups={sectors} muted={[NO_BREAKDOWN, "Cripto"]} empty="No hay posiciones abiertas." />
+        <Card title="Por divisa" aside={<span className="text-mute">solo la cartera</span>}>
+          <RepartoRing groups={currencies} empty="No hay posiciones abiertas." />
         </Card>
 
         <DrawdownCard returns={d.returns} start={tl.start} />
-
-        <Card title="Rentabilidad mes a mes" aside={<span className="text-[12px] text-mute">altura = rentabilidad del mes, en %</span>}>
-          <MonthColumns months={months} />
-        </Card>
 
         <Card title="Rentabilidad de cada posición" aside={<span className="text-[12px] text-mute">largo = % sobre el coste · grosor = peso en la cartera</span>}>
           {d.positions.length ? (
@@ -390,6 +433,21 @@ export function Resumen() {
           ) : (
             <div className="py-6 text-mute">No hay posiciones abiertas.</div>
           )}
+        </Card>
+
+        {/* Cinco tarjetas en dos columnas: el mes a mes va solo y a lo ancho, que es el que más lo aprovecha. */}
+        <Card
+          title="Rentabilidad mes a mes"
+          className="col-span-full"
+          aside={
+            <span className="flex items-center gap-2 text-[11.5px] text-mute" aria-hidden>
+              −4 %
+              <span className="h-2 w-[120px] rounded-[4px]" style={{ background: "linear-gradient(90deg, color-mix(in oklab, var(--down) 55%, var(--card)), var(--wash) 50%, color-mix(in oklab, var(--up) 55%, var(--card)))" }} />
+              +6 %
+            </span>
+          }
+        >
+          <MonthHeatmap months={months} bench={benchYears} benchLabel={BENCHMARK.label} />
         </Card>
       </div>
     </div>

@@ -304,7 +304,8 @@ describe("bolsas y fundinfo", () => {
     const state = { ...EMPTY_STATE, assets: [asset("u", { priceSource: "nasdaq", symbol: "GOOG", currency: "USD", kind: "stock" })], prices: { u: stored } };
     const get = async (url: string) =>
       url.includes("api.nasdaq.com")
-        ? JSON.stringify({ data: { tradesTable: { rows: [{ date: "11/23/2026", close: "$101.00" }, { date: "11/20/2026", close: "$404.00" }] } } })
+        // Como hace Nasdaq de verdad: el histórico llega ya ajustado al split (el 20, 101 y no 404).
+        ? JSON.stringify({ data: { tradesTable: { rows: [{ date: "11/23/2026", close: "$101.00" }, { date: "11/20/2026", close: "$101.00" }] } } })
         : yahoo("GOOG", 101, { a: { date: Date.UTC(2026, 10, 23) / 1000, numerator: 4, denominator: 1 } });
     const { ops } = await syncMarket(state, {}, get, true);
     expect(ops.find((o) => o.op === "splits")).toMatchObject({ assetId: "u", points: [["2026-11-23", 4]] });
@@ -353,5 +354,43 @@ describe("Binance e Indexa", () => {
     const bad = await syncMarket(state, {}, async () => Promise.reject(new Error("HTTP 401")), true);
     const failed = bad.ops.find((o) => o.op === "meta" && o.key === "failed:asset:p");
     expect(failed && failed.op === "meta" && JSON.parse(failed.value).message).toMatch(/rechaza la clave/);
+  });
+});
+
+describe("fase 1: datos de mercado que podían quedar mal sin aviso", () => {
+  const asset = (id: string, patch: Partial<Asset>): Asset => ({ id, name: id, kind: "etf", symbol: null, isin: null, currency: "EUR", priceSource: "xetra", goalId: null, planExcluded: false, createdAt: "2026-01-01T00:00:00.000Z", ...patch });
+  const yahoo = (symbol: string, close: number, splits?: object, currency = "USD") =>
+    JSON.stringify({ chart: { error: null, result: [{ meta: { currency, symbol, gmtoffset: 0 }, timestamp: [Date.UTC(2026, 10, 23) / 1000], events: splits ? { splits } : undefined, indicators: { quote: [{ close: [close] }] } }] } });
+
+  it("en la primera descarga de una acción se piden sus splits: las bolsas dan el histórico ya ajustado", async () => {
+    const state = { ...EMPTY_STATE, assets: [asset("n", { priceSource: "nasdaq", symbol: "NVDA", currency: "USD", kind: "stock" })] };
+    const get = async (url: string) =>
+      url.includes("api.nasdaq.com")
+        ? JSON.stringify({ data: { tradesTable: { rows: [{ date: "11/23/2026", close: "$140.00" }, { date: "06/07/2024", close: "$120.89" }] } } })
+        : yahoo("NVDA", 140, { a: { date: Date.UTC(2024, 5, 10) / 1000, numerator: 10, denominator: 1 } });
+    const { ops } = await syncMarket(state, {}, get, true);
+    expect(ops.find((o) => o.op === "splits")).toMatchObject({ assetId: "n", points: [["2024-06-10", 10]] });
+    // Los precios no se reescalan: ya venían ajustados.
+    expect(ops.find((o) => o.op === "prices")).toMatchObject({ points: [["2024-06-07", 120.89], ["2026-11-23", 140]] });
+  });
+
+  it("un activo en otra divisa que la de su bolsa no se valora: se avisa", async () => {
+    const state = { ...EMPTY_STATE, assets: [asset("x", { priceSource: "nasdaq", symbol: "AAPL", currency: "EUR", kind: "stock" })] };
+    const { ops, issues } = await syncMarket(state, {}, async () => "{}", true);
+    expect(ops.some((o) => o.op === "prices")).toBe(false);
+    expect(issues[0]!.message).toMatch(/cotiza en USD/);
+  });
+
+  it("Yahoo: no se guardan precios de otra divisa, ni se sustituye lo guardado por algo más corto", async () => {
+    const usd = { ...EMPTY_STATE, assets: [asset("y", { priceSource: "yahoo", symbol: "AAPL", currency: "EUR" })] };
+    const r1 = await syncMarket(usd, {}, async () => yahoo("AAPL", 200), true);
+    expect(r1.ops.some((o) => o.op === "prices")).toBe(false);
+    expect(r1.issues[0]!.message).toMatch(/cotiza en USD/);
+  });
+
+  it("Binance: un par contra otra criptomoneda se rechaza en vez de tomarlo por dólares", () => {
+    expect(binanceCurrency("ETHUSDC")).toBe("USD");
+    expect(binanceCurrency("BTCJPY")).toBe("JPY");
+    expect(() => binanceCurrency("ETHBTC")).toThrow(/no cotiza en euros ni en dólares/);
   });
 });

@@ -469,3 +469,80 @@ describe("caída desde máximos", () => {
     expect(drawdown(new Float64Array(0))).toMatchObject({ worst: 0, now: 0, volatility: null, worstDay: 0 });
   });
 });
+
+describe("fase 1: cifras que salían mal sin aviso", () => {
+  it("un traspaso a un fondo aún sin precio vale lo traspasado: ni la cartera a 0 ni la rentabilidad a −100 %", () => {
+    const s = state({
+      assets: [asset("F1", { kind: "fund" }), asset("F2", { kind: "fund" })],
+      txs: [
+        tx({ date: "2025-01-02", type: "buy", accountId: "A", assetId: "F1", quantity: 100, price: 100 }),
+        tx({ date: "2025-03-03", type: "transfer", accountId: "A", assetId: "F1", quantity: 100, toAssetId: "F2", toQuantity: 1000 }),
+      ],
+      prices: { F1: [["2025-01-02", 100], ["2025-03-03", 110]], F2: [["2025-03-10", 11]] },
+    });
+    const tl = buildTimeline(buildLedger(s), s, null, "2025-06-30");
+    expect(tl.total[indexOfDate(tl, "2025-03-03")]).toBeCloseTo(11000, 6);
+    expect(periodStats(tl, -1, tl.n - 1).twr).toBeCloseTo(0.1, 9);
+    expect(drawdown(dailyReturns(tl)).worst).toBeCloseTo(0, 9);
+  });
+
+  it("un traspaso entre activos que no son los dos fondos queda señalado", () => {
+    const s = state({
+      assets: [asset("BTC", { kind: "crypto" }), asset("ETH", { kind: "crypto" }), asset("F1", { kind: "fund" }), asset("F2", { kind: "fund" })],
+      txs: [
+        tx({ date: "2025-01-02", type: "buy", accountId: "A", assetId: "BTC", quantity: 1, price: 7000 }),
+        tx({ date: "2025-05-02", type: "transfer", accountId: "A", assetId: "BTC", quantity: 1, toAssetId: "ETH", toQuantity: 40 }),
+        tx({ date: "2025-01-02", type: "buy", accountId: "A", assetId: "F1", quantity: 10, price: 100 }),
+        tx({ date: "2025-05-02", type: "transfer", accountId: "A", assetId: "F1", quantity: 10, toAssetId: "F2", toQuantity: 5 }),
+      ],
+    });
+    const issues = buildLedger(s).issues.filter((i) => i.kind === "nonfund");
+    expect(issues.map((i) => i.assetId)).toEqual(["BTC"]);
+  });
+
+  it("modelo 720: el saldo medio del 4.º trimestre en divisa va al cambio del 31 de diciembre", () => {
+    const s = state({
+      accounts: [acct("USD", { kind: "emergency", currency: "USD", trackCash: true, country: "US" })],
+      assets: [],
+      txs: [tx({ date: "2025-10-01", type: "deposit", accountId: "USD", amount: 55000, currency: "USD", fxRate: 1.0 })],
+      fx: { USD: [["2025-10-01", 1.0], ["2025-12-31", 1.2]] },
+    });
+    const led = buildLedger(s);
+    const rep = buildYearReport(led, s, buildTimeline(led, s, null, "2026-01-15"), null, 2025, "2026-01-15");
+    // 55.000 USD todo el trimestre, a 1,2 USD por euro el 31 de diciembre.
+    expect(rep.cash[0]!.avgQ4Eur).toBeCloseTo(55000 / 1.2, 0);
+  });
+
+  it("«1.500» es mil quinientos en la convención española; «0.500» y «1.5» siguen siendo decimales", () => {
+    expect(parseNumber("1.500", true)).toBe(1500);
+    expect(parseNumber("12.345", true)).toBe(12345);
+    expect(parseNumber("2.000.000", true)).toBe(2000000);
+    expect(parseNumber("0.500", true)).toBe(0.5);
+    expect(parseNumber("1.5", true)).toBe(1.5);
+    expect(parseNumber("0.007703", true)).toBe(0.007703);
+    expect(parseNumber("1.500,25", true)).toBe(1500.25);
+    expect(parseNumber("1.500")).toBe(1.5);
+  });
+
+  it("al importar, el propio archivo dice si el punto es de miles o decimal", () => {
+    const head = "fecha;tipo;cuenta;activo;cantidad;precio;divisa\n";
+    // Un archivo con coma decimal: el punto es de miles.
+    const es = parseTxCsv(head + "2025-01-02;Compra;B;X;1.500;10,5;EUR\n");
+    expect(es.rows[0]!.quantity).toBe(1500);
+    // Un archivo con punto decimal (104.19): «1.500» es uno y medio.
+    const en = parseTxCsv(head + "2025-01-02;Compra;B;X;1.500;104.19;EUR\n");
+    expect(en.rows[0]!.quantity).toBe(1.5);
+  });
+});
+
+describe("fase 1: importar", () => {
+  it("con ISIN manda el ISIN: el mismo nombre con otro ISIN es otro activo", () => {
+    const s = state({ assets: [asset("dist", { name: "Vanguard FTSE All-World", isin: "IE00B3RBWM25", kind: "etf" })] });
+    const head = "fecha;tipo;cuenta;activo;isin;cantidad;precio;divisa\n";
+    const acc = parseTxCsv(head + "2025-01-02;Compra;A;Vanguard FTSE All-World;IE00BK5BQT80;10;100;EUR\n");
+    expect(planImport(acc.rows, s).newAssets.map((a) => a.isin)).toEqual(["IE00BK5BQT80"]);
+    // Sin ISIN, el nombre sigue sirviendo para reconocerlo.
+    const byName = parseTxCsv("fecha;tipo;cuenta;activo;cantidad;precio;divisa\n2025-01-02;Compra;A;Vanguard FTSE All-World;10;100;EUR\n");
+    expect(planImport(byName.rows, s).newAssets).toEqual([]);
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Point } from "../types.ts";
-import { fxHealth, parseFailure, priceHealth, sessionsBetween } from "./health.ts";
+import { fxHealth, parseFailure, priceHealth, sessionsBetween, splitMismatches } from "./health.ts";
 
 // 2026-11-24 es martes.
 const TODAY = "2026-11-24";
@@ -60,5 +60,18 @@ describe("salud de los precios", () => {
     expect(fxHealth([["2026-11-23", 1.05]], TODAY).late).toBe(false);
     expect(fxHealth([["2026-11-18", 1.05]], TODAY).late).toBe(true);
     expect(fxHealth(undefined, TODAY).late).toBe(true);
+  });
+});
+
+describe("splits que faltan", () => {
+  const close = (prices: Record<string, number>) => (_id: string, date: string) => prices[date] ?? null;
+  const tx = (date: string, price: number) => ({ type: "buy", assetId: "n", date, price });
+  it("una compra a 1.200 con un histórico de 120 ese día es un split 10:1 sin registrar", () => {
+    const got = splitMismatches([tx("2023-05-02", 1200), tx("2024-01-10", 2500)], close({ "2023-05-02": 120, "2024-01-10": 250 }), () => 1, () => false);
+    expect(got.get("n")).toBe(10);
+  });
+  it("con el split ya registrado, o con precios normales, no avisa", () => {
+    expect(splitMismatches([tx("2023-05-02", 1200)], close({ "2023-05-02": 120 }), () => 10, () => false).size).toBe(0);
+    expect(splitMismatches([tx("2023-05-02", 121)], close({ "2023-05-02": 120 }), () => 1, () => false).size).toBe(0);
   });
 });

@@ -120,6 +120,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
   const isIncome = f.type === "dividend" || f.type === "interest";
   const isInterest = f.type === "interest";
   const isTransfer = f.type === "transfer";
+  const fromFund = asset?.kind === "fund";
 
   // Cada cuenta recuerda si retiene los intereses.
   useEffect(() => {
@@ -154,7 +155,8 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
     };
   }, [currency, f.date, foreign]);
 
-  const n = (s: string) => parseNumber(s);
+  // En el formulario manda la convención española: «1.500» es mil quinientos.
+  const n = (s: string) => parseNumber(s, true);
   // Interés: se escribe el neto recibido; la retención, si no se escribe, es el 19 % del bruto.
   const interest = useMemo(() => {
     if (!isInterest) return null;
@@ -470,8 +472,15 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
               </Field>
             </div>
             <div className="grid grid-cols-[1.4fr_1fr] gap-3">
-              <Field label="Activo de destino" hint="si es un traspaso entre fondos">
-                <AssetPicker value={f.toAssetId} onChange={(toAssetId) => set({ toAssetId })} exclude={f.assetId} />
+              {/* Cambiar de activo sin tributar solo se puede entre fondos de inversión. */}
+              <Field label="Fondo de destino" hint={fromFund ? "si es un traspaso entre fondos" : "solo entre fondos"}>
+                {fromFund ? (
+                  <AssetPicker value={f.toAssetId} onChange={(toAssetId) => set({ toAssetId })} exclude={f.assetId} kind="fund" />
+                ) : (
+                  <div className="field flex items-center text-[12.5px] text-mute" title="Con acciones, ETF o criptomonedas, registra una venta y una compra">
+                    El mismo activo: solo cambia de cuenta
+                  </div>
+                )}
               </Field>
               <Field label="Unidades recibidas">
                 <input className="field" inputMode="decimal" disabled={!f.toAssetId} value={f.toQuantity} onChange={(e) => set({ toQuantity: e.target.value })} />

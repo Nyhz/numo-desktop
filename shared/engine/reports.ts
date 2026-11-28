@@ -323,12 +323,15 @@ export function buildYearReport(
     if (!account || !ok(accountId) || iAsOf < 0 || iAsOf >= timeline.n) continue;
     const balance = series[iAsOf]!;
     const fxAt = (i: number) => market.fx(account.currency, timeline.start + i);
+    // El saldo medio se calcula en la divisa de la cuenta y se pasa a euros con el
+    // cambio del último día (31 de diciembre), como el saldo a esa fecha.
     let sum = 0;
     let days = 0;
     for (let i = Math.max(iQ4, 0); i <= iAsOf; i++) {
-      sum += series[i]! / fxAt(i);
+      sum += series[i]!;
       days++;
     }
+    sum /= fxAt(iAsOf);
     // Días del trimestre anteriores a la apertura de la cuenta cuentan como saldo cero.
     const q4Days = Math.max(asOfDay - dayNum(`${year}-10-01`) + 1, days, 1);
     if (Math.abs(balance) < 0.005 && sum === 0) continue;

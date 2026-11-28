@@ -63,10 +63,16 @@ export function csvParse(text: string): string[][] {
   return rows;
 }
 
-/** Acepta 1234.56, 1234,56, 1.234,56 y 1,234.56. Vacío = null. */
-export function parseNumber(raw: string | undefined): number | null {
+/**
+ * Acepta 1234.56, 1234,56, 1.234,56 y 1,234.56. Vacío = null.
+ * «1.500» es ambiguo: con `dotThousands` (la convención española) es mil
+ * quinientos; sin él, uno y medio. Solo cuenta como miles si tiene grupos de tres
+ * cifras y no empieza por cero: «0.500» y «1.5» son siempre decimales.
+ */
+export function parseNumber(raw: string | undefined, dotThousands = false): number | null {
   const s = (raw ?? "").replace(/[\s€$£]/g, "");
   if (!s) return null;
+  if (dotThousands && /^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, ""));
   const lastComma = s.lastIndexOf(",");
   const lastDot = s.lastIndexOf(".");
   let norm = s;
@@ -199,6 +205,27 @@ export type ImportRow = {
 
 export type ParsedCsv = { rows: ImportRow[]; errors: Array<{ line: number; message: string }> };
 
+/**
+ * Si en este archivo el punto separa miles (convención española) o decimales
+ * (la inglesa). Manda lo que el propio archivo deja claro: una coma decimal en
+ * cualquier cifra, o un punto con un número de decimales distinto de tres
+ * («104.19»). Si no hay nada que lo aclare, la española, la de la app.
+ */
+export function dotIsThousands(rows: string[][], dateCol: number): boolean {
+  let english = false;
+  for (const cells of rows) {
+    cells.forEach((raw, i) => {
+      if (i === dateCol) return;
+      const c = raw.trim().replace(/[\s€$£]/g, "");
+      if (!/^-?[\d.,]+$/.test(c) || !/\d/.test(c)) return;
+      if (c.includes(",")) english = english || /\.\d+$/.test(c) && c.lastIndexOf(".") > c.lastIndexOf(",");
+      else if (/^-?\d+\.(\d{1,2}|\d{4,})$/.test(c)) english = true;
+    });
+  }
+  if (english) return false;
+  return true;
+}
+
 export function parseTxCsv(text: string): ParsedCsv {
   const table = csvParse(text);
   const errors: ParsedCsv["errors"] = [];
@@ -214,11 +241,12 @@ export function parseTxCsv(text: string): ParsedCsv {
     }
   }
 
+  const dotThousands = dotIsThousands(table.slice(1), idx("fecha"));
   const rows: ImportRow[] = [];
   table.slice(1).forEach((cells, k) => {
     const line = k + 2;
     const get = (c: Col) => (idx(c) < 0 ? "" : (cells[idx(c)] ?? "").trim());
-    const num = (c: Col) => parseNumber(get(c));
+    const num = (c: Col) => parseNumber(get(c), dotThousands);
     const fail = (message: string) => errors.push({ line, message });
 
     const date = parseDate(get("fecha"));
@@ -281,6 +309,8 @@ export function parseTxCsv(text: string): ParsedCsv {
 }
 
 /** Clave estable para reconocer un activo: ISIN, si no símbolo, si no nombre. */
+const validIsin = (isin: string | null | undefined): boolean => !!isin && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin.toUpperCase());
+
 export const assetKey = (a: { isin?: string | null; symbol?: string | null; name: string }) =>
   a.isin ? `isin:${a.isin.toUpperCase()}` : a.symbol ? `sym:${a.symbol.toUpperCase()}` : `name:${fold(a.name)}`;
 
@@ -331,7 +361,10 @@ export function planImport(rows: ImportRow[], state: AppState): ImportPlan {
   const needAsset = (ref: AssetRef | null, kind: AssetKind | null = null, source: PriceSource | null = null) => {
     if (!ref) return;
     const k = assetKey(ref);
-    if (haveAssets.has(k) || haveAssets.has(`name:${fold(ref.name)}`) || newAssets.has(k)) return;
+    // Con ISIN manda el ISIN: dos activos con el mismo nombre e ISIN distinto (una
+    // clase de acumulación y otra de distribución) son dos activos.
+    const exists = validIsin(ref.isin) ? haveAssets.has(k) : haveAssets.has(k) || haveAssets.has(`name:${fold(ref.name)}`);
+    if (exists || newAssets.has(k)) return;
     newAssets.set(k, {
       key: k,
       name: ref.name,

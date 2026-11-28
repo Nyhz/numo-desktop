@@ -67,12 +67,15 @@ export function AssetPicker({
   autoFocus,
   exclude,
   suggest,
+  kind,
 }: {
   value: string;
   onChange: (id: string) => void;
   autoFocus?: boolean;
   exclude?: string;
   suggest?: Set<string>;
+  /** Solo activos de este tipo (el destino de un traspaso: fondos). */
+  kind?: AssetKind;
 }) {
   const assets = useApp((s) => (s.demo ?? s.loaded).state.assets);
   const example = useApp((s) => isExample(s));
@@ -91,12 +94,12 @@ export function AssetPicker({
   const own = useMemo(() => {
     const t = term.toLowerCase();
     return assets
-      .filter((a) => a.id !== exclude)
+      .filter((a) => a.id !== exclude && (!kind || a.kind === kind))
       // Los archivados no se ofrecen de primeras, pero se encuentran al escribir su nombre.
       .filter((a) => (t ? true : (suggest ?? held).has(a.id)))
       .filter((a) => !t || a.name.toLowerCase().includes(t) || a.symbol?.toLowerCase().includes(t) || a.isin?.toLowerCase().includes(t))
       .slice(0, 8);
-  }, [assets, term, exclude, held, suggest]);
+  }, [assets, term, exclude, held, suggest, kind]);
 
   // Búsqueda en el mercado, con espera para no lanzar una petición por tecla.
   useEffect(() => {
@@ -107,7 +110,7 @@ export function AssetPicker({
     const timer = setTimeout(async () => {
       try {
         const found = await searchMarket(backend.httpGet, term);
-        if (alive) setHits(found.filter((h) => !assets.some((a) => a.symbol === h.symbol)));
+        if (alive) setHits(found.filter((h) => !assets.some((a) => a.symbol === h.symbol) && (!kind || h.kind === kind)));
       } catch {
         // Sin conexión o límite de peticiones: se sigue pudiendo crear a mano.
       } finally {
@@ -119,7 +122,7 @@ export function AssetPicker({
       clearTimeout(timer);
       setSearching(false);
     };
-  }, [term, open, example, assets]);
+  }, [term, open, example, assets, kind]);
 
   const items: Item[] = [
     ...own.map((asset) => ({ kind: "own", asset }) as Item),

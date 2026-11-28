@@ -300,10 +300,20 @@ export async function binancePrices(get: Get, pair: string, from: string, today:
   return out;
 }
 
-/** Divisa en la que cotiza un par: ETHEUR → EUR. */
+/** Monedas en las que puede cotizar un par de Binance para valorarlo: las monedas estables en dólares cuentan como USD. */
+const BINANCE_QUOTES: Array<[string, string]> = [
+  ["FDUSD", "USD"], ["USDT", "USD"], ["USDC", "USD"], ["EUR", "EUR"], ["GBP", "GBP"], ["TRY", "TRY"], ["JPY", "JPY"], ["BRL", "BRL"], ["PLN", "PLN"], ["USD", "USD"],
+];
+
+/**
+ * Divisa en la que cotiza un par: ETHEUR → EUR, ETHUSDT → USD. Un par contra otra
+ * criptomoneda (ETHBTC) no se puede pasar a euros: se rechaza en vez de tomarlo por dólares.
+ */
 export const binanceCurrency = (pair: string): string => {
   const p = pair.toUpperCase();
-  return p.endsWith("EUR") ? "EUR" : p.endsWith("GBP") ? "GBP" : p.endsWith("TRY") ? "TRY" : "USD";
+  const hit = BINANCE_QUOTES.find(([q]) => p.endsWith(q) && p.length > q.length);
+  if (!hit) throw new Error(`El par ${p} no cotiza en euros ni en dólares: usa uno como ${p.slice(0, 3)}EUR o ${p.slice(0, 3)}USDT`);
+  return hit[1];
 };
 
 // ── Indexa Capital: valor del plan o de los fondos de la cartera (con clave) ─
@@ -612,7 +622,10 @@ export async function syncMarket(
     const first = firstByAsset.get(a.id) ?? today;
     const need = addDays(first < floor ? first : floor, -10);
     const have = span(state.prices[a.id]);
-    const covers = !!have && have.min <= addDays(need, 10);
+    // Cubierto si lo guardado llega a la fecha que hace falta, o si ya se pidió desde
+    // ahí y Yahoo no tiene nada anterior (un valor que salió a bolsa después).
+    const askedFrom = meta[`fullfrom:asset:${a.id}`];
+    const covers = !!have && (have.min <= addDays(need, 10) || (!!askedFrom && askedFrom <= addDays(need, 10)));
     if (covers && fresh(meta, `fetched:asset:${a.id}`, force)) continue;
     if (limited) {
       // Tras un bloqueo no se insiste, pero queda anotado qué se quedó sin actualizar.
@@ -631,8 +644,18 @@ export async function syncMarket(
           full = true;
         }
       }
-      if (full) ops.push({ op: "splits", assetId: a.id, points: mergeSplits(state.splits[a.id] ?? [], q.splits) });
-      ops.push({ op: "prices", assetId: a.id, points: q.points, replace: full });
+      if (q.currency && q.currency !== a.currency) throw new Error(`Yahoo lo cotiza en ${q.currency} y el activo está en ${a.currency}: revisa el símbolo o la divisa del activo`);
+      // Nunca se sustituye lo guardado por algo vacío o más corto: se conserva y se avisa.
+      const stored = state.prices[a.id] ?? [];
+      const shorter = full && stored.length > 0 && (!q.points.length || q.points[0]![0] > addDays(stored[0]![0], 10));
+      if (shorter) {
+        issues.push({ what: a.name, message: "Yahoo ha devuelto menos histórico del que había guardado; se conserva el guardado." });
+        if (q.points.length) ops.push({ op: "prices", assetId: a.id, points: q.points });
+      } else {
+        if (full) ops.push({ op: "splits", assetId: a.id, points: mergeSplits(state.splits[a.id] ?? [], q.splits) });
+        ops.push({ op: "prices", assetId: a.id, points: q.points, replace: full });
+        if (full) ops.push({ op: "meta", key: `fullfrom:asset:${a.id}`, value: need });
+      }
       fetched(a.id);
     } catch (e) {
       const msg = message(e);
@@ -679,6 +702,14 @@ export async function syncMarket(
     let via: string | null = null;
     let why = "";
     begin(a.name);
+    // Cada bolsa cotiza en su divisa: un activo en otra se valoraría mal sin que se notara.
+    const fixed = src === "xetra" || src === "bme" ? "EUR" : src === "nasdaq" ? "USD" : null;
+    if (fixed && a.currency !== fixed) {
+      const why = `${PRIMARY_NAME[src]} cotiza en ${fixed} y el activo está en ${a.currency}: corrige la divisa del activo o su fuente`;
+      issues.push({ what: a.name, message: why });
+      failed(a.id, why);
+      continue;
+    }
     try {
       if (src === "xetra") pts = await xetraPrices(get, id, from, today);
       else if (src === "bme") pts = await bmePrices(get, id, from, today);
@@ -705,7 +736,9 @@ export async function syncMarket(
           pts = await ftPrices(get, id, a.currency, have ? null : from, today);
           via = "Financial Times";
         } else if (a.symbol && !limited) {
-          pts = (await yahooChart(get, a.symbol, from, today)).points;
+          const q = await yahooChart(get, a.symbol, from, today);
+          if (q.currency && q.currency !== a.currency) throw new Error(`el respaldo (${a.symbol}) cotiza en ${q.currency}, no en ${a.currency}`);
+          pts = q.points;
           via = "Yahoo Finance";
         }
       } catch (e2) {
@@ -718,21 +751,40 @@ export async function syncMarket(
       failed(a.id, why);
       continue;
     }
-    // Cierres tal como se negociaron: tras un split hay que reescalar lo anterior.
-    if (a.kind !== "fund" && a.symbol && !limited && splitSuspect(stored, pts)) {
-      try {
-        const known = state.splits[a.id] ?? [];
-        const all = mergeSplits(known, (await yahooChart(get, a.symbol, from, today)).splits);
-        const added = all.filter((sp) => !known.some((k) => k[0] === sp[0]));
-        if (added.length) {
-          let series = [...stored.filter(([d]) => !pts.some((x) => x[0] === d)), ...pts].sort((x, y) => x[0].localeCompare(y[0]));
-          for (const [date, ratio] of added) series = rescaleBefore(series, date, ratio);
-          ops.push({ op: "splits", assetId: a.id, points: all });
-          ops.push({ op: "prices", assetId: a.id, points: series, replace: true });
-          pts = [];
+    // Las bolsas dan el histórico ya ajustado por los splits (en unidades de hoy).
+    // Por eso: (1) en la primera descarga no se ve ningún salto, y los splits hay que
+    // pedirlos aparte para ajustar las unidades de las operaciones antiguas; y (2) si
+    // una actualización cruza un split, solo lo que ya estaba guardado está en las
+    // unidades de antes: lo recién descargado ya viene ajustado y no se toca.
+    if (a.kind !== "fund") {
+      const known = state.splits[a.id] ?? [];
+      if (!have) {
+        if (a.symbol && !limited) {
+          try {
+            const all = mergeSplits(known, (await yahooChart(get, a.symbol, addDays(first < floor ? first : floor, -10), today)).splits);
+            if (all.length > known.length) ops.push({ op: "splits", assetId: a.id, points: all });
+          } catch (e) {
+            if (message(e).includes("429")) limited = true;
+            issues.push({ what: a.name, message: "No se han podido comprobar sus splits. Si ha tenido alguno desde tu primera compra, las unidades no cuadrarán." });
+          }
+        } else if (!a.symbol) {
+          issues.push({ what: a.name, message: "Sin símbolo de Yahoo no se pueden comprobar sus splits. Añádelo en el activo si ha tenido alguno desde tu primera compra." });
         }
-      } catch {
-        issues.push({ what: a.name, message: "El precio ha dado un salto que parece un split y no se ha podido confirmar. Revisa el activo." });
+      } else if (splitSuspect(stored, pts)) {
+        try {
+          if (!a.symbol || limited) throw new Error("sin símbolo");
+          const all = mergeSplits(known, (await yahooChart(get, a.symbol, from, today)).splits);
+          const added = all.filter((sp) => !known.some((k) => k[0] === sp[0]));
+          if (!added.length) throw new Error("sin split");
+          const firstNew = pts[0]![0];
+          let old = stored.filter(([d]) => d < firstNew);
+          for (const [date, ratio] of added) old = rescaleBefore(old, date, ratio);
+          ops.push({ op: "splits", assetId: a.id, points: all });
+          ops.push({ op: "prices", assetId: a.id, points: [...old, ...pts], replace: true });
+          pts = [];
+        } catch {
+          issues.push({ what: a.name, message: "El precio ha dado un salto que parece un split y no se ha podido confirmar. Revisa el activo." });
+        }
       }
     }
     if (pts.length) ops.push({ op: "prices", assetId: a.id, points: pts });

@@ -8,7 +8,7 @@ import { useApp, useDerived, useForeign } from "../data/store.ts";
 import { cashSheet, gainsSheet, holdingsSheet, incomeSheet, operationsSheet, saveCsv, saveXlsx, summarySheet, txsOfYear, type Sheet } from "../lib/export.ts";
 import { dateNumeric, dateShort, eur, eurSigned, fxRate, money, num, price, units } from "../lib/format.ts";
 import { Btn, Card, HeaderSlot, Kpi, Kpis, Money, Pills, Priv, Tag, toast, toneOf } from "../ui/kit.tsx";
-import { L, TFoot, THead, TRow, Table, Welcome } from "./common.tsx";
+import { L, LedgerIssues, TFoot, THead, TRow, Table, Welcome } from "./common.tsx";
 import { ForeignBanner, ForeignTab } from "./ForeignTab.tsx";
 
 type Tab = "pat" | "div" | "pos" | "ext";
@@ -125,6 +125,7 @@ export function Informes() {
         </Btn>
       </section>
 
+      <LedgerIssues d={d} />
       <ForeignBanner year={year} statuses={foreign} onOpen={tab === "ext" ? undefined : () => setTab("ext")} />
 
       {tab === "ext" && <ForeignTab year={year} statuses={foreign} />}

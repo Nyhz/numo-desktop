@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
+import { Children, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { eur, eurSigned, pctSigned, splitMoney } from "../lib/format.ts";
 import { EASE, reducedMotion, useFlash, useTween } from "./motion.ts";
@@ -158,9 +158,36 @@ export function Card({
   );
 }
 
-/** Tira de cifras clave: una tarjeta con celdas separadas por líneas finas. */
+/** Ancho mínimo de una cifra de la tira. */
+const KPI_MIN = 180;
+
+/**
+ * Tira de cifras clave: una tarjeta con celdas separadas por líneas finas. Si no
+ * caben todas en una fila, se reparten en filas iguales (6 → 3 + 3, 5 → 3 + 2):
+ * nunca una sola en la última fila.
+ */
 export function Kpis({ children }: { children: ReactNode }) {
-  return <section className="card flex flex-wrap overflow-hidden">{children}</section>;
+  const box = useRef<HTMLElement>(null);
+  const n = Math.max(1, Children.toArray(children).length);
+  const [cols, setCols] = useState(n);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = () => {
+      const max = Math.max(1, Math.floor(el.clientWidth / KPI_MIN));
+      const rows = Math.ceil(n / Math.min(n, max));
+      setCols(Math.ceil(n / rows));
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [n]);
+  return (
+    <section ref={box} className="card grid overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+      {children}
+    </section>
+  );
 }
 
 export function Kpi({

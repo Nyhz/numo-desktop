@@ -10,7 +10,7 @@ import { cashNowSheet, positionsSheet, saveBytes, saveCsv, saveXlsx } from "../l
 import { openDialog } from "../ui/dialogs.ts";
 import { BigMoney, Btn, Dot, Empty, Flash, Money, toast, toneOf } from "../ui/kit.tsx";
 import { growX, useFresh, usePresence } from "../ui/motion.ts";
-import { L, TFoot, THead, TRow, Table, Welcome } from "./common.tsx";
+import { L, LedgerIssues, TFoot, THead, TRow, Table, Welcome } from "./common.tsx";
 
 type SortKey = "name" | "day" | "value" | "gain" | "weight";
 const SORT: Record<SortKey, (p: Position) => number | string> = {
@@ -187,18 +187,7 @@ export function Posiciones() {
 
   return (
     <div className="screen flex flex-col gap-5">
-      {d.ledger.issues.length > 0 && (
-        <div className="card flex items-start gap-2.5 px-4 py-3 text-[13px]">
-          <TriangleAlert size={15} className="mt-0.5 shrink-0 text-acc" />
-          <div className="text-ink2">
-            <strong className="text-ink">
-              {d.ledger.issues.length === 1 ? "Una operación saca" : `${d.ledger.issues.length} operaciones sacan`} más unidades de las que constan compradas.
-            </strong>{" "}
-            Suele faltar una compra anterior. Afecta a: {[...new Set(d.ledger.issues.map((i) => d.assets.get(i.assetId)?.name ?? "?"))].join(", ")}. Hasta corregirlo, esa parte se cuenta
-            con coste cero.
-          </div>
-        </div>
-      )}
+      <LedgerIssues d={d} />
 
       <div className="flex flex-wrap items-stretch gap-5">
         <section className="min-w-0 flex-[1_1_520px] px-1 pt-2">

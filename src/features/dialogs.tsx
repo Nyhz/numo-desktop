@@ -1,10 +1,10 @@
 import { Check, Search } from "lucide-react";
 import { useEffect, useState } from "react";
-import { isTxCsv, parseNumber, parseTxCsv, planImport, type ImportPlan } from "../../shared/csv.ts";
+import { accountKey, isTxCsv, parseNumber, parseTxCsv, planImport, type ImportPlan, type ImportRow } from "../../shared/csv.ts";
 import { todayIso } from "../../shared/dates.ts";
 import { ACCOUNT_KINDS, ACCOUNT_KIND_LABEL, ASSET_KINDS, ASSET_KIND_LABEL, PRICE_SOURCES, PRICE_SOURCE_LABEL, PRICE_SOURCE_SHORT, SOURCE_BY_ISIN, SOURCE_CODE, type Account, type Asset, type PriceSource } from "../../shared/types.ts";
 import { probeSource, searchMarket, type Probe, type ProbeInput, type SearchHit } from "../data/market.ts";
-import { backend, importPlan, isExample, sync, syncSoon, removeAccount, removeAsset, saveAccount, saveAsset, setPrice, useApp, useDerived } from "../data/store.ts";
+import { backend, getApp, importPlan, isExample, sync, syncSoon, removeAccount, removeAsset, saveAccount, saveAsset, setPrice, useApp, useDerived } from "../data/store.ts";
 import { countryName, dateBrief, dateShort, num, price } from "../lib/format.ts";
 import { closeDialog, useDialog } from "../ui/dialogs.ts";
 import { Btn, Dialog, ErrorLine, Field, toast } from "../ui/kit.tsx";
@@ -505,16 +505,22 @@ function PriceDialog({ asset }: { asset: Asset }) {
 // ── Importar CSV ───────────────────────────────────────────────────────────
 
 type Issue = { line: number; message: string };
-/** Un archivo elegido: su plan de importación, o nulo si no es un CSV de operaciones. */
-type Loaded = { file: string; plan: ImportPlan | null; errors: Issue[] };
+/** Un archivo elegido: sus filas, o nulo si no es un CSV de operaciones. */
+type Loaded = { file: string; rows: ImportRow[] | null; errors: Issue[] };
+/** Lo que el usuario dice de cada cuenta y activo nuevos antes de importar. */
+type AccountChoice = { kind: Account["kind"]; country: string };
 
 /**
  * Carga inicial de operaciones desde un CSV con el formato que la propia app
- * exporta: para quien llega con su historia en una hoja de cálculo.
+ * exporta: para quien llega con su historia en una hoja de cálculo. Las cuentas y
+ * los activos nuevos se enseñan antes, para elegir su tipo y país; cada archivo
+ * se importa sobre lo que dejaron los anteriores; y lo que ya estaba se salta.
  */
 function ImportDialog() {
   const d = useDerived();
   const [files, setFiles] = useState<Loaded[]>([]);
+  const [accounts, setAccounts] = useState<Record<string, AccountChoice>>({});
+  const [kinds, setKinds] = useState<Record<string, Asset["kind"]>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -524,27 +530,39 @@ function ImportDialog() {
     for (const file of Array.from(list ?? [])) {
       const text = await file.text();
       if (!isTxCsv(text)) {
-        out.push({ file: file.name, plan: null, errors: [] });
+        out.push({ file: file.name, rows: null, errors: [] });
         continue;
       }
       const parsed = parseTxCsv(text);
-      out.push({ file: file.name, plan: planImport(parsed.rows, d.state), errors: parsed.errors });
+      out.push({ file: file.name, rows: parsed.rows, errors: parsed.errors });
     }
     setFiles(out);
   };
 
+  // Lo nuevo de todos los archivos juntos, una sola vez cada cosa.
+  const preview = planImport(files.flatMap((f) => f.rows ?? []), d.state);
+  const accountOf = (a: ImportPlan["newAccounts"][number]): AccountChoice => accounts[accountKey(a.name)] ?? { kind: a.kind, country: a.country };
+  const kindOf = (a: ImportPlan["newAssets"][number]) => kinds[a.key] ?? a.kind;
+
   const run = async () => {
     setBusy(true);
     setError(null);
-    let total = 0;
+    let imported = 0;
+    let skipped = 0;
     try {
       for (const f of files) {
-        if (!f.plan?.rows.length) continue;
-        const res = await importPlan(f.plan);
+        if (!f.rows?.length) continue;
+        // El plan de cada archivo, con lo que ya han dejado los anteriores.
+        const now = getApp();
+        const plan = planImport(f.rows, (now.demo ?? now.loaded).state);
+        for (const a of plan.newAccounts) Object.assign(a, accountOf(a));
+        for (const a of plan.newAssets) a.kind = kindOf(a);
+        const res = await importPlan(plan);
         if (!res.ok) return setError(`${f.file}: ${res.error}`);
-        total += res.value;
+        imported += res.value.imported;
+        skipped += res.value.skipped;
       }
-      toast(`Importadas ${total} operaciones`);
+      toast(`Importadas ${imported} operaciones${skipped ? ` · ${skipped} ya estaban y se han saltado` : ""}`);
       void sync(false);
       closeDialog();
     } finally {
@@ -553,14 +571,14 @@ function ImportDialog() {
   };
 
   const blocking = files.some((f) => f.errors.length > 0);
-  const anything = files.some((f) => f.plan?.rows.length);
+  const anything = files.some((f) => f.rows?.length);
 
   return (
     <Dialog
       open
       onClose={closeDialog}
       title="Importar operaciones"
-      width={600}
+      width={640}
       footer={
         <>
           <Btn onClick={closeDialog}>Cancelar</Btn>
@@ -572,23 +590,19 @@ function ImportDialog() {
     >
       <div className="grid gap-4">
         <p className="text-ink2">
-          Elige un CSV de operaciones con el mismo formato que exporta Numo (Operaciones → CSV sirve de plantilla). Se crean las cuentas y los activos que falten, y se importa todo o nada: si una
-          línea falla no se guarda ninguna.
+          Elige uno o varios CSV de operaciones con el formato que exporta Numo (Operaciones → CSV sirve de plantilla). Se crean las cuentas y los activos que falten; las operaciones que ya están
+          se saltan. Cada archivo se importa entero o nada: si una línea falla, no se guarda ese archivo.
         </p>
         <input type="file" accept=".csv,text/csv,text/plain" multiple className="field h-auto py-2" onChange={(e) => void read(e.target.files)} />
 
         {files.map((f) => (
           <div key={f.file} className="border-t border-line pt-3">
             <div className="mb-1 font-semibold">{f.file}</div>
-            {!f.plan ? (
+            {!f.rows ? (
               <div className="text-down">No se reconoce la cabecera: tiene que llevar al menos las columnas fecha, tipo y cuenta.</div>
             ) : (
               <>
-                <div className="text-ink2">
-                  {f.plan.rows.length} operaciones
-                  {f.plan.newAccounts.length > 0 && ` · ${f.plan.newAccounts.length} cuentas nuevas (${f.plan.newAccounts.map((a) => a.name).join(", ")})`}
-                  {f.plan.newAssets.length > 0 && ` · ${f.plan.newAssets.length} activos nuevos`}
-                </div>
+                <div className="text-ink2">{f.rows.length === 1 ? "1 operación" : `${f.rows.length} operaciones`}</div>
                 {f.errors.length > 0 && (
                   <ul className="mt-2 max-h-36 overflow-y-auto text-[12.5px] text-down">
                     {f.errors.slice(0, 50).map((e, i) => (
@@ -602,6 +616,58 @@ function ImportDialog() {
             )}
           </div>
         ))}
+
+        {preview.newAccounts.length > 0 && (
+          <div className="grid gap-2 border-t border-line pt-3">
+            <div className="font-semibold">Cuentas nuevas</div>
+            <p className="-mt-1 text-[12.5px] text-mute">El tipo decide qué operaciones admite; el país, si cuenta para los modelos 720 y 721.</p>
+            {preview.newAccounts.map((a) => {
+              const c = accountOf(a);
+              const set = (patch: Partial<AccountChoice>) => setAccounts((x) => ({ ...x, [accountKey(a.name)]: { ...c, ...patch } }));
+              return (
+                <div key={a.name} className="grid items-center gap-2" style={{ gridTemplateColumns: "minmax(0,1fr) 170px 170px" }}>
+                  <span className="truncate">{a.name}</span>
+                  <select className="field h-8" aria-label={`Tipo de ${a.name}`} value={c.kind} onChange={(e) => set({ kind: e.target.value as Account["kind"] })}>
+                    {ACCOUNT_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {ACCOUNT_KIND_LABEL[k]}
+                      </option>
+                    ))}
+                  </select>
+                  <select className="field h-8" aria-label={`País de ${a.name}`} value={c.country} onChange={(e) => set({ country: e.target.value })}>
+                    {COUNTRY_OPTIONS.map((code) => (
+                      <option key={code} value={code}>
+                        {countryName(code)}
+                      </option>
+                    ))}
+                    {c.kind === "crypto" && <option value="">Ninguna: un monedero propio</option>}
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {preview.newAssets.length > 0 && (
+          <div className="grid gap-2 border-t border-line pt-3">
+            <div className="font-semibold">Activos nuevos</div>
+            <p className="-mt-1 text-[12.5px] text-mute">El tipo cuenta para los informes (el aviso de recompra, el modelo 721 de las criptomonedas) y para los traspasos, que solo se permiten entre fondos.</p>
+            {preview.newAssets.map((a) => (
+              <div key={a.key} className="grid items-center gap-2" style={{ gridTemplateColumns: "minmax(0,1fr) 170px" }}>
+                <span className="truncate">
+                  {a.name} {a.isin && <span className="text-[12px] text-mute">· {a.isin}</span>}
+                </span>
+                <select className="field h-8" aria-label={`Tipo de ${a.name}`} value={kindOf(a)} onChange={(e) => setKinds((x) => ({ ...x, [a.key]: e.target.value as Asset["kind"] }))}>
+                  {ASSET_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {ASSET_KIND_LABEL[k]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </div>
+        )}
         <ErrorLine text={error} />
       </div>
     </Dialog>

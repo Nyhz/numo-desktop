@@ -132,6 +132,24 @@ export class Market {
         official?.length ? Series.fromPoints(official) : new Series(fxFallback.get(c) ?? []),
       );
     }
+
+    // Un traspaso a un fondo que aún no tiene precio: hasta su primera cotización
+    // vale lo traspasado (lo que valía el origen ese día, entre las unidades
+    // recibidas). Sin esto la cartera valdría 0 ese día y la rentabilidad se hundiría.
+    for (const t of state.txs) {
+      if (t.type !== "transfer" || !t.assetId || !t.toAssetId || t.toAssetId === t.assetId || !t.quantity || !t.toQuantity) continue;
+      const day = dayNum(t.date);
+      if (this.priceS.get(t.toAssetId)?.at(day) != null || this.tradeS.get(t.toAssetId)?.at(day) != null) continue;
+      const origin = this.price(t.assetId, day);
+      if (origin == null) continue;
+      // Unidades en unidades actuales (tras los splits posteriores), como los precios.
+      const valueEur = (t.quantity * this.splitFactor(t.assetId, day) * origin) / this.fx(this.assetCcy.get(t.assetId) ?? "EUR", day);
+      const units = t.toQuantity * this.splitFactor(t.toAssetId, day);
+      const price = (valueEur * this.fx(this.assetCcy.get(t.toAssetId) ?? "EUR", day)) / units;
+      const prev = this.tradeS.get(t.toAssetId);
+      const pts: Array<[number, number]> = prev ? prev.days.map((d, i) => [d, prev.vals[i]!]) : [];
+      this.tradeS.set(t.toAssetId, new Series([...pts, [day, price]]));
+    }
   }
 
   /** Unidades de `currency` por 1 EUR en el día dado. */

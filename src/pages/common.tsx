@@ -1,7 +1,9 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { dayNum } from "../../shared/dates.ts";
+import { splitMismatches } from "../../shared/engine/health.ts";
 import { ASSET_KIND_LABEL, type AssetKind } from "../../shared/types.ts";
-import { RANGES, backend, chooseSyncFolder, setDemo, setRange, syncDevices, syncFolder, useApp, type RangeKey } from "../data/store.ts";
+import { RANGES, backend, chooseSyncFolder, setDemo, setRange, syncDevices, syncFolder, useApp, type Derived, type RangeKey } from "../data/store.ts";
 import { num, seriesColor } from "../lib/format.ts";
 import { openDialog } from "../ui/dialogs.ts";
 import { Btn, Empty, Pills, toast } from "../ui/kit.tsx";
@@ -261,5 +263,66 @@ export function Pager({ paged, noun }: { paged: Pick<ReturnType<typeof usePaged>
         </button>
       </div>
     </nav>
+  );
+}
+
+/**
+ * Avisos de operaciones que no cuadran: ventas de más unidades de las que constan
+ * compradas y traspasos entre activos que no son fondos. Van en Posiciones y en
+ * Informes, que es donde cambian las cifras.
+ */
+export function LedgerIssues({ d }: { d: Derived }) {
+  const issues = d.ledger.issues;
+  // Operaciones cuyo precio no casa con el histórico por un factor de split.
+  const splits = useMemo(() => {
+    const m = d.ledger.market;
+    const close = (id: string, date: string) => {
+      const day = dayNum(date);
+      const at = m.priceDay(id, day);
+      return at != null && day - at <= 5 ? m.price(id, at) : null;
+    };
+    const skip = (id: string) => {
+      const a = d.assets.get(id);
+      return !a || a.kind === "fund" || a.priceSource === "manual";
+    };
+    return splitMismatches(d.state.txs, close, (id, date) => m.splitFactor(id, dayNum(date)), skip);
+  }, [d]);
+  const names = (list: typeof issues) => [...new Set(list.map((i) => d.assets.get(i.assetId)?.name ?? "?"))].join(", ");
+  const missing = issues.filter((i) => i.kind !== "nonfund");
+  const nonfund = issues.filter((i) => i.kind === "nonfund");
+  if (!issues.length && !splits.size) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      {missing.length > 0 && (
+        <div className="card flex items-start gap-2.5 px-4 py-3 text-[13px]">
+          <TriangleAlert size={15} className="mt-0.5 shrink-0 text-acc" />
+          <div className="text-ink2">
+            <strong className="text-ink">{missing.length === 1 ? "Una operación saca" : `${missing.length} operaciones sacan`} más unidades de las que constan compradas.</strong> Suele faltar
+            una compra anterior. Afecta a: {names(missing)}. Hasta corregirlo, esa parte se cuenta con coste cero.
+          </div>
+        </div>
+      )}
+      {splits.size > 0 && (
+        <div className="card flex items-start gap-2.5 px-4 py-3 text-[13px]">
+          <TriangleAlert size={15} className="mt-0.5 shrink-0 text-acc" />
+          <div className="text-ink2">
+            <strong className="text-ink">Posible split sin registrar.</strong> El precio de tus operaciones no casa con el histórico por un factor de split en{" "}
+            {[...splits.entries()]
+              .map(([id, f]) => `${d.assets.get(id)?.name ?? "?"} (${f >= 1 ? `${f}:1` : `1:${Math.round(1 / f)}`})`)
+              .join(", ")}
+            . Hasta registrarlo, las unidades y el valor de esa posición no cuadran. Revisa el activo en Activos.
+          </div>
+        </div>
+      )}
+      {nonfund.length > 0 && (
+        <div className="card flex items-start gap-2.5 px-4 py-3 text-[13px]">
+          <TriangleAlert size={15} className="mt-0.5 shrink-0 text-acc" />
+          <div className="text-ink2">
+            <strong className="text-ink">{nonfund.length === 1 ? "Un traspaso cambia" : `${nonfund.length} traspasos cambian`} de activo sin ser entre fondos.</strong> Solo los fondos de
+            inversión se traspasan sin tributar; con acciones, ETF o criptomonedas es una venta y una compra, y la ganancia cuenta ese año. Rehazlo en Operaciones. Afecta a: {names(nonfund)}.
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

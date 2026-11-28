@@ -85,7 +85,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 export function foreignItems(report: YearReport): ForeignItem[] {
   const out: ForeignItem[] = [];
   for (const c of report.cash) {
-    if (!isForeign(c.account) || c.balanceEur <= 0.005) continue;
+    // También una cuenta vaciada antes del 31 de diciembre: su saldo medio del cuarto trimestre cuenta.
+    if (!isForeign(c.account) || (c.balanceEur <= 0.005 && c.avgQ4Eur <= 0.005)) continue;
     out.push({ key: keyOf(c.account.id), block: "accounts", account: c.account, asset: null, valueEur: c.balanceEur, avgQ4Eur: c.avgQ4Eur, noPrice: false });
   }
   for (const h of report.holdings) {

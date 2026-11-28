@@ -31,7 +31,6 @@ import { EMPTY_STATE, reduce, type AppInfo, type Backend, type Loaded, type Op }
 import { BENCH_KEY, exampleBenchmark, parseBenchmark, syncBenchmark } from "./benchmark.ts";
 import { browserBackend } from "./browser.ts";
 import { makeDemo } from "./demo.ts";
-import { EXAMPLE_REGIONS, EXAMPLE_SECTORS, parseRegions, regionsKey, syncRegions, type StoredRegions } from "./regions.ts";
 import { dueAssets, fxOn, indexaStatus, syncMarket, type SyncIssue, type SyncProgress } from "./market.ts";
 import { buildSnapshot, mergeSnapshots, parseSnapshot, restampRestored, sealedDevice, snapshotBody, stampOf, type Snapshot } from "./sync.ts";
 import { tauriBackend } from "./tauri.ts";
@@ -232,54 +231,6 @@ async function doSync(force: boolean): Promise<void> {
   } finally {
     set({ syncing: false, progress: null });
   }
-  // Después de los precios, sin hacerles esperar: el reparto por regiones (una vez al mes).
-  void refreshRegions(false);
-}
-
-// ── Reparto por regiones (Morningstar) ─────────────────────────────────────
-
-let regioning: Promise<Result<number>> | null = null;
-
-/**
- * Pide a Morningstar el reparto interno de los ETF y fondos: todos la primera vez
- * que se abre la app en el mes, y entre medias solo los que aún no lo tienen.
- * Con `force`, todos ahora. Devuelve cuántos activos se han actualizado.
- */
-export function refreshRegions(force: boolean): Promise<Result<number>> {
-  if (isExample() || s.info?.smoke) return Promise.resolve(ok(0));
-  if (regioning) return regioning;
-  regioning = (async () => {
-    try {
-      const { state, meta } = s.loaded;
-      const ops = await syncRegions(state, meta, backend.httpGet, heldAssets(state), todayIso(), force);
-      if (ops.length) await commit(ops);
-      return ok(ops.filter((o) => o.op === "meta" && o.key.startsWith("regions:asset:")).length);
-    } catch (e) {
-      return fail(message(e));
-    } finally {
-      regioning = null;
-    }
-  })();
-  return regioning;
-}
-
-/** El reparto guardado de cada activo (regiones y sectores). En la cartera de ejemplo, uno inventado. */
-export function useRegions(): Map<string, StoredRegions> {
-  const example = useApp((x) => isExample(x));
-  const meta = useApp((x) => x.loaded.meta);
-  const assets = useApp((x) => (x.demo ?? x.loaded).state.assets);
-  return useMemo(() => {
-    const out = new Map<string, StoredRegions>();
-    for (const a of assets) {
-      const stored = example
-        ? EXAMPLE_REGIONS[a.id] || EXAMPLE_SECTORS[a.id]
-          ? { secId: null, date: null, fetchedAt: "", weights: EXAMPLE_REGIONS[a.id] ?? null, sectors: EXAMPLE_SECTORS[a.id] ?? null }
-          : null
-        : parseRegions(meta[regionsKey(a.id)]);
-      if (stored) out.set(a.id, stored);
-    }
-    return out;
-  }, [example, meta, assets]);
 }
 
 /** Actualización en segundo plano tras un cambio; no se lanza en la prueba de humo. */
@@ -686,6 +637,13 @@ function checkTx(t: ReturnType<typeof txInput.parse>, state: AppState): string |
     return `«${account.name}» no lleva efectivo: los ingresos, retiradas e intereses solo se registran en el fondo de emergencia.`;
   if (t.type === "transfer" && (t.toAccountId ?? t.accountId) === t.accountId && (t.toAssetId ?? t.assetId) === t.assetId)
     return "El traspaso tiene el mismo origen y destino";
+  // Cambiar de activo sin tributar solo es posible entre fondos de inversión. Mover
+  // el mismo activo de una cuenta a otra (cambiar de bróker) sí vale para todo.
+  if (t.type === "transfer" && t.toAssetId && t.toAssetId !== t.assetId) {
+    const kind = (id: string | null) => state.assets.find((a) => a.id === id)?.kind;
+    if (kind(t.assetId) !== "fund" || kind(t.toAssetId) !== "fund")
+      return "Solo se puede traspasar de un fondo de inversión a otro. Con acciones, ETF o criptomonedas, registra una venta y una compra.";
+  }
   return null;
 }
 
@@ -721,7 +679,12 @@ export function removeTx(id: string): Promise<Result<Tx | null>> {
 export const restoreTx = (tx: Tx): Promise<Result> => attempt(() => commit([{ op: "putTx", row: tx }]));
 
 /** Importa un CSV ya analizado. Todo o nada: un error en una línea no guarda ninguna. */
-export async function importPlan(plan: ImportPlan): Promise<Result<number>> {
+/**
+ * Importa un plan (ver `planImport`, que hay que calcular justo antes con el
+ * estado de ese momento). Todo o nada. Las operaciones idénticas a una que ya
+ * existe se saltan: reimportar un archivo no duplica nada.
+ */
+export async function importPlan(plan: ImportPlan): Promise<Result<{ imported: number; skipped: number }>> {
   const state = current().state;
   const ops: Op[] = [];
   const now = Date.now();
@@ -729,6 +692,7 @@ export async function importPlan(plan: ImportPlan): Promise<Result<number>> {
   const accounts = new Map(state.accounts.map((a) => [accountKey(a.name), a]));
   const used = new Set(state.accounts.map((a) => a.color));
   for (const a of plan.newAccounts) {
+    if (accounts.has(accountKey(a.name))) continue;
     const color = [1, 2, 3, 4, 5, 6, 7, 8].find((c) => !used.has(c)) ?? 0;
     used.add(color);
     const row: Account = { ...a, trackCash: holdsCash(a.kind), id: newId(), color, createdAt: new Date(now).toISOString() };
@@ -744,13 +708,23 @@ export async function importPlan(plan: ImportPlan): Promise<Result<number>> {
   };
   state.assets.forEach(index);
   for (const { key, ...a } of plan.newAssets) {
+    if (assets.has(key)) continue;
     const row: Asset = { ...a, id: newId(), createdAt: new Date(now).toISOString() };
     index(row);
     assets.set(key, row.id);
     ops.push({ op: "putAsset", row });
   }
+  // Con ISIN, solo por ISIN; sin él, por símbolo y, si no, por nombre.
   const assetId = (ref: { isin: string; symbol: string; name: string } | null) =>
-    ref ? (assets.get(assetKey(ref)) ?? assets.get(assetKey({ name: ref.name })) ?? null) : null;
+    !ref ? null : /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(ref.isin.toUpperCase()) ? (assets.get(assetKey(ref)) ?? null) : (assets.get(assetKey(ref)) ?? assets.get(assetKey({ name: ref.name })) ?? null);
+  // Huella de una operación para reconocer las que ya están.
+  const print = (t: { date: string; type: string; accountId: string; assetId: string | null; quantity: number | null; price: number | null; amount: number | null; toAssetId: string | null; toQuantity: number | null }) =>
+    [t.date, t.type, t.accountId, t.assetId, t.quantity, t.price, t.amount, t.toAssetId, t.toQuantity].join("|");
+  // Cuántas veces está ya cada operación: dos compras iguales el mismo día dentro
+  // del archivo son dos compras; solo se salta lo que ya estaba antes de importar.
+  const existing = new Map<string, number>();
+  for (const t of state.txs) existing.set(print(t), (existing.get(print(t)) ?? 0) + 1);
+  let skipped = 0;
 
   const draft = reduce({ state, meta: {} }, ops).state;
   const rates = new Map<string, number>();
@@ -789,6 +763,13 @@ export async function importPlan(plan: ImportPlan): Promise<Result<number>> {
     if (!parsed.success) return fail(`Línea ${r.line}: ${firstIssue(parsed.error)}`);
     const problem = checkTx(parsed.data, draft);
     if (problem) return fail(`Línea ${r.line}: ${problem}`);
+    const key = print(parsed.data);
+    const left = existing.get(key) ?? 0;
+    if (left > 0) {
+      existing.set(key, left - 1);
+      skipped++;
+      continue;
+    }
     // createdAt creciente: conserva el orden del archivo dentro de un mismo día.
     ops.push({
       op: "putTx",
@@ -798,7 +779,7 @@ export async function importPlan(plan: ImportPlan): Promise<Result<number>> {
   // Quien importa decide cuándo actualizar precios (normalmente al terminar todos los archivos).
   return attempt(async () => {
     await commit(ops);
-    return n;
+    return { imported: n, skipped };
   });
 }
 

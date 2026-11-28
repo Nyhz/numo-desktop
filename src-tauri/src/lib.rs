@@ -39,6 +39,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/004_sin_cuenta_banco.sql"),
     include_str!("../migrations/005_efectivo_solo_fondo.sql"),
     include_str!("../migrations/006_modelos_720_721.sql"),
+    include_str!("../migrations/007_sin_morningstar.sql"),
 ];
 
 /// Únicos servidores a los que la app puede conectarse.
@@ -53,15 +54,7 @@ const ALLOWED_HOSTS: &[&str] = &[
     "www.fundinfo.com",
     "data-api.binance.vision",
     "api.indexacapital.com",
-    // Reparto por regiones de ETF y fondos (src/data/regions.ts).
-    "lt.morningstar.com",
-    "api-global.morningstar.com",
 ];
-
-/// Clave pública con la que la web de Morningstar consulta su propia API. No es
-/// del usuario ni da acceso a nada suyo; si Morningstar la cambia, el reparto por
-/// regiones deja de actualizarse (y se ve «sin desglose») hasta cambiarla aquí.
-const MORNINGSTAR_KEY: &str = "lstzFDEOhfFNMLikKa0am9mgEKLBl49T";
 
 /// Servidores que piden una clave del usuario. La clave vive en la tabla `meta`
 /// con el prefijo `secret:`; la añade este núcleo a cada petición y la interfaz
@@ -357,9 +350,6 @@ async fn http_get(db: State<'_, Db>, url: String) -> CmdResult<String> {
     let mut request = client.get(parsed).header("Accept", "*/*");
     if let Some((name, value)) = auth {
         request = request.header(name, value);
-    }
-    if host == "api-global.morningstar.com" {
-        request = request.header("apikey", MORNINGSTAR_KEY);
     }
     if host == "markets.ft.com" && url.contains("/ajax/") {
         // El histórico de FT solo responde a peticiones marcadas como AJAX.
@@ -1053,9 +1043,8 @@ mod tests {
         assert!(check_url("https://data-api.binance.vision/api/v3/klines").is_ok());
         assert!(check_url("https://api.indexacapital.com/users/me").is_ok());
         assert!(check_url("https://api.binance.com/api/v3/klines").is_err());
-        assert!(check_url("https://lt.morningstar.com/api/rest.svc/x/security/screener").is_ok());
-        assert!(check_url("https://api-global.morningstar.com/sal-service/v1/fund/portfolio/regionalSector/x/data").is_ok());
-        assert!(check_url("https://www.morningstar.com/").is_err());
+        assert!(check_url("https://lt.morningstar.com/api/rest.svc/x/security/screener").is_err());
+        assert!(check_url("https://api-global.morningstar.com/sal-service/v1/fund/portfolio/regionalSector/x/data").is_err());
         assert!(check_url("http://query1.finance.yahoo.com/").is_err());
         assert!(check_url("https://example.com/").is_err());
         assert!(check_url("https://query1.finance.yahoo.com.evil.test/").is_err());

@@ -82,3 +82,40 @@ export function fxHealth(points: Point[] | undefined, today: string): { date: st
 
 /** Un activo necesita atención si su precio no se está actualizando solo y al día. */
 export const needsAttention = (h: PriceHealth): boolean => h.status !== "ok";
+
+// ── Splits que faltan ─────────────────────────────────────────────────────
+
+/** Factores de split habituales (y sus inversos, las agrupaciones). */
+const SPLIT_FACTORS = [2, 3, 4, 5, 8, 10, 15, 20, 25, 50, 100];
+
+/**
+ * Activos cuyo histórico no casa con el precio al que operaste por un factor de
+ * split: comprabas a 1.200 y el histórico de ese día dice 120. Suele ser un split
+ * que la app no conoce, y entonces las unidades y el valor de la posición están
+ * mal. No depende de ninguna fuente de precios: compara tus operaciones con lo
+ * guardado. Devuelve el factor que más se repite por activo.
+ */
+export function splitMismatches(
+  txs: Array<{ type: string; assetId: string | null; date: string; price: number | null }>,
+  closeOn: (assetId: string, date: string) => number | null,
+  splitFactor: (assetId: string, date: string) => number,
+  isFund: (assetId: string) => boolean,
+): Map<string, number> {
+  const votes = new Map<string, Map<number, number>>();
+  for (const t of txs) {
+    if ((t.type !== "buy" && t.type !== "sell") || !t.assetId || !t.price || isFund(t.assetId)) continue;
+    const close = closeOn(t.assetId, t.date);
+    if (!close) continue;
+    // El precio de la operación en unidades de hoy, como el histórico.
+    const ratio = t.price / splitFactor(t.assetId, t.date) / close;
+    const factor = SPLIT_FACTORS.find((k) => Math.abs(ratio / k - 1) < 0.12) ?? SPLIT_FACTORS.find((k) => Math.abs(ratio * k - 1) < 0.12);
+    if (!factor) continue;
+    const signed = ratio > 1 ? factor : 1 / factor;
+    const v = votes.get(t.assetId) ?? new Map<number, number>();
+    v.set(signed, (v.get(signed) ?? 0) + 1);
+    votes.set(t.assetId, v);
+  }
+  const out = new Map<string, number>();
+  for (const [id, v] of votes) out.set(id, [...v.entries()].sort((a, b) => b[1] - a[1])[0]![0]);
+  return out;
+}

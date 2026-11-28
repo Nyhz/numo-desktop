@@ -54,6 +54,11 @@ describe("modelos 720 y 721", () => {
     expect(m720(s).due).toBe(false);
   });
 
+  it("una cuenta vaciada antes del 31 de diciembre cuenta por su saldo medio del cuarto trimestre", () => {
+    const s = foreignStatus(2026, "2027-01-15", report(2026, [], [[neobank, 0, 78_260]]), null, []);
+    expect(m720(s).blocks.find((b) => b.block === "accounts")!.due).toBe(true);
+  });
+
   it("en las cuentas también obliga el saldo medio del cuarto trimestre", () => {
     const s = foreignStatus(2026, "2027-01-15", report(2026, [], [[neobank, 45_000, 52_000]]), null, []);
     expect(m720(s).blocks.find((b) => b.block === "accounts")!.due).toBe(true);

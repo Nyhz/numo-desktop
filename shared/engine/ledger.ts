@@ -74,9 +74,14 @@ export type Match = {
   heldRecent: boolean;
 };
 
+/**
+ * Algo en las operaciones que no cuadra. `nonfund`: un traspaso entre activos que
+ * no son los dos fondos de inversión; solo entre fondos se difiere la ganancia, lo
+ * demás es una venta y una compra (se calcula como traspaso hasta que se rehaga).
+ */
 export type Issue = {
   txId: string;
-  kind: "oversell" | "overtransfer";
+  kind: "oversell" | "overtransfer" | "nonfund";
   assetId: string;
   missingQty: number;
 };
@@ -242,6 +247,7 @@ export function buildLedger(state: AppState): Ledger {
   const lots = new Map<string, Lot[]>();
   const matches: Match[] = [];
   const issues: Issue[] = [];
+  const kindOf = new Map(state.assets.map((a) => [a.id, a.kind]));
   const lotsOf = (id: string) => {
     let l = lots.get(id);
     if (!l) lots.set(id, (l = []));
@@ -307,8 +313,9 @@ export function buildLedger(state: AppState): Ledger {
         issues.push({ txId: tx.id, kind: "oversell", assetId: tx.assetId, missingQty: missing });
       }
     } else if (tx.type === "transfer" && tx.toAssetId && tx.toAssetId !== tx.assetId) {
-      // Traspaso entre activos distintos (p. ej. entre fondos): no hay venta;
-      // el destino hereda fecha y coste de adquisición de cada lote de origen.
+      // Traspaso entre activos distintos (entre fondos): no hay venta; el destino
+      // hereda fecha y coste de adquisición de cada lote de origen.
+      if (kindOf.get(tx.assetId) !== "fund" || kindOf.get(tx.toAssetId) !== "fund") issues.push({ txId: tx.id, kind: "nonfund", assetId: tx.assetId, missingQty: 0 });
       const { portions, missing } = consume(lotsOf(tx.assetId), n.qty);
       const dest = lotsOf(tx.toAssetId);
       const moved = n.qty - missing;

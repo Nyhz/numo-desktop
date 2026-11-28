@@ -4,8 +4,7 @@ import { txsToCsv } from "../../shared/csv.ts";
 import { todayIso } from "../../shared/dates.ts";
 import { fxHealth } from "../../shared/engine/health.ts";
 import { ACCENTS, useAccent, useTheme } from "../App.tsx";
-import { REGIONS_MONTH } from "../data/regions.ts";
-import { backend, checkUpdate, refreshRegions, useRegions, chooseSyncFolder, connectionStatus, deviceOf, isExample, installUpdate, renameDevice, saveSecret, setDemo, setSyncPassword, stopSync, sync, syncDevices, syncFolder, syncSealed, useApp, type Service } from "../data/store.ts";
+import { backend, checkUpdate, chooseSyncFolder, connectionStatus, deviceOf, isExample, installUpdate, renameDevice, saveSecret, setDemo, setSyncPassword, stopSync, sync, syncDevices, syncFolder, syncSealed, useApp, type Service } from "../data/store.ts";
 import { saveText } from "../lib/export.ts";
 import { ago, dateBrief, num } from "../lib/format.ts";
 import { openDialog } from "../ui/dialogs.ts";
@@ -17,43 +16,6 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
       <div className="wide px-5 py-4 font-semibold">{title}</div>
       {children}
     </section>
-  );
-}
-
-const MONTHS_LONG = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
-
-/** Lo que hay dentro de cada ETF y fondo, de Morningstar: cuándo se actualizó y para cuántos hay desglose. */
-function RegionsRow() {
-  const example = useApp((s) => isExample(s));
-  const month = useApp((s) => s.loaded.meta[REGIONS_MONTH]);
-  const regions = useRegions();
-  const [busy, setBusy] = useState(false);
-  const withData = [...regions.values()].filter((r) => r.weights).length;
-  const run = async () => {
-    setBusy(true);
-    const res = await refreshRegions(true);
-    setBusy(false);
-    if (!res.ok) toast(`No se pudo actualizar: ${res.error}`, { tone: "error" });
-    else toast(res.value ? `Reparto actualizado (${res.value} ${res.value === 1 ? "activo" : "activos"})` : "No hay ETF ni fondos que actualizar");
-  };
-  return (
-    <Row
-      title="Lo que hay dentro de cada fondo"
-      action={
-        <Btn onClick={() => void run()} disabled={busy || example}>
-          {busy ? "Actualizando…" : "Actualizar ahora"}
-        </Btn>
-      }
-    >
-      Cuánto lleva cada ETF y fondo en cada región (Norteamérica, Europa, emergentes…) y en cada sector (tecnología, finanzas, salud…), y el sector de cada acción, de Morningstar. Sirve para
-      «Dónde está tu dinero» y «Por sectores» en el Resumen. A Morningstar solo viaja el ISIN. Se actualiza solo la primera vez que abres la app cada mes.
-      {!example && (
-        <span className="mt-1 block text-mute">
-          {month ? `Última actualización: ${MONTHS_LONG[+month.slice(5, 7) - 1]} de ${month.slice(0, 4)}. ` : "Todavía no se ha actualizado. "}
-          {withData} {withData === 1 ? "activo tiene" : "activos tienen"} desglose.
-        </span>
-      )}
-    </Row>
   );
 }
 
@@ -386,10 +348,6 @@ export function Ajustes() {
             </span>
           </Row>
         )}
-      </Group>
-
-      <Group title="Reparto por regiones y sectores">
-        <RegionsRow />
       </Group>
 
       <Group title="Conexiones">

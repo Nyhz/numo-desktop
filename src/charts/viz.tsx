@@ -45,13 +45,9 @@ const RING_ROWS = 8;
 /**
  * Reparto en anillo: un arco por grupo y, al lado, una fila por grupo. Pasar por
  * una fila (o por su arco) la destaca en el anillo y en el centro; pulsarla
- * despliega lo que la compone. `muted`: grupos que van en gris (lo que no se
- * puede clasificar, como «Sin desglose»).
+ * despliega lo que la compone.
  */
-export function RepartoRing({ groups: all, muted = [], empty = "Sin posiciones que repartir." }: { groups: TreeGroup[]; muted?: string[]; empty?: string }) {
-  // Los grupos en gris no son una categoría más (lo que no se puede clasificar, las cripto entre sectores): van al final.
-  const mutedKey = muted.join("|");
-  const groups = useMemo(() => [...all.filter((g) => !muted.includes(g.name)), ...all.filter((g) => muted.includes(g.name))], [all, mutedKey]);
+export function RepartoRing({ groups, empty = "Sin posiciones que repartir." }: { groups: TreeGroup[]; empty?: string }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const maskId = useId();
@@ -72,7 +68,6 @@ export function RepartoRing({ groups: all, muted = [], empty = "Sin posiciones q
   const has = (name: string | null) => !!name && groups.some((g) => g.name === name);
   // El destacado: el que tiene el cursor, si no el desplegado, si no el mayor.
   const active = has(picked) ? picked! : has(open) ? open! : groups[0]!.name;
-  const color = (g: TreeGroup, i: number) => (muted.includes(g.name) ? "color-mix(in oklab, var(--mute) 50%, var(--card))" : ringColor(i));
 
   return (
     <div className="flex flex-wrap items-start gap-x-6 gap-y-5" onMouseLeave={() => setPicked(null)}>
@@ -88,7 +83,7 @@ export function RepartoRing({ groups: all, muted = [], empty = "Sin posiciones q
                 key={g.name}
                 d={arcs[i]}
                 fill="none"
-                stroke={color(g, i)}
+                stroke={ringColor(i)}
                 strokeWidth={g.name === active ? 30 : 22}
                 opacity={g.name === active ? 1 : 0.5}
                 onMouseEnter={() => setPicked(g.name)}
@@ -116,7 +111,6 @@ export function RepartoRing({ groups: all, muted = [], empty = "Sin posiciones q
         {groups.map((g, i) => {
           const on = g.name === active;
           const isOpen = g.name === open;
-          const dim = muted.includes(g.name);
           const rest = g.cells.length > RING_ROWS ? g.cells.slice(RING_ROWS - 1) : [];
           const cells = rest.length ? [...g.cells.slice(0, RING_ROWS - 1), { key: "resto", name: `${rest.length} más`, value: rest.reduce((s, c) => s + c.value, 0), share: rest.reduce((s, c) => s + c.share, 0) }] : g.cells;
           return (
@@ -131,9 +125,9 @@ export function RepartoRing({ groups: all, muted = [], empty = "Sin posiciones q
                 className={`grid w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-[background] duration-150 ${on ? "bg-wash" : ""}`}
                 style={{ gridTemplateColumns: "9px minmax(0,1fr) auto 68px" }}
               >
-                <span className="size-[9px] rounded-[3px]" style={{ background: color(g, i) }} />
-                <span className={`truncate ${dim ? "text-ink2" : ""}`}>{g.name}</span>
-                <span className={`text-right font-semibold whitespace-nowrap ${dim ? "text-ink2" : ""}`}>{pct(g.share)}</span>
+                <span className="size-[9px] rounded-[3px]" style={{ background: ringColor(i) }} />
+                <span className="truncate">{g.name}</span>
+                <span className="text-right font-semibold whitespace-nowrap">{pct(g.share)}</span>
                 <span className="priv text-right text-[12px] whitespace-nowrap text-mute">{eur(g.total, 0)}</span>
               </button>
               {isOpen && (
@@ -165,8 +159,34 @@ const heatBg = (r: number): string => {
 };
 const heatText = (r: number) => (Math.abs(r) < 0.00005 ? "0,00" : (r > 0 ? "+" : "−") + (Math.abs(r) * 100).toFixed(2).replace(".", ","));
 
-/** Una fila por año con doce columnas que salen de una línea cero; la cifra va en el lado libre. */
-export function MonthColumns({ months }: { months: Array<{ month: string; ret: number }> }) {
+/** Fondo de una celda del mapa de calor: más intenso cuanto mayor es el movimiento (satura en +6 % y −4 %). */
+const cellBg = (r: number): string => {
+  if (Math.abs(r) < 0.0005) return "var(--wash)";
+  const k = Math.min(1, Math.abs(r) / (r > 0 ? 0.06 : 0.04));
+  return `color-mix(in oklab, var(${r > 0 ? "--up" : "--down"}) ${Math.round(10 + k * 45)}%, var(--card))`;
+};
+
+/** La racha más larga de meses seguidos en positivo, con su primer y último mes. */
+function longestStreak(months: Array<{ month: string; ret: number }>): { len: number; from: string; to: string } | null {
+  let best: { len: number; from: string; to: string } | null = null;
+  let run = 0;
+  let start = "";
+  for (const m of months) {
+    if (m.ret > 0.0005) {
+      if (!run) start = m.month;
+      run++;
+      if (!best || run > best.len) best = { len: run, from: start, to: m.month };
+    } else run = 0;
+  }
+  return best;
+}
+
+/**
+ * Rentabilidad mes a mes como mapa de calor: una fila por año y una celda por mes,
+ * más intensa cuanto más se movió. A la derecha, el año entero y el índice de
+ * referencia en el mismo periodo; debajo, el resumen de todos los meses.
+ */
+export function MonthHeatmap({ months, bench, benchLabel }: { months: Array<{ month: string; ret: number }>; bench: Map<number, number | null> | null; benchLabel: string }) {
   const byYear = new Map<number, Array<number | null>>();
   for (const { month, ret } of months) {
     const y = +month.slice(0, 4);
@@ -174,79 +194,95 @@ export function MonthColumns({ months }: { months: Array<{ month: string; ret: n
     byYear.get(y)![+month.slice(5, 7) - 1] = ret;
   }
   const years = [...byYear.keys()].sort((a, b) => b - a);
-  const cols = "34px repeat(12, minmax(0, 1fr)) minmax(54px, 1.6fr)";
+  const cols = "44px repeat(12, minmax(0, 1fr)) 84px 104px";
   const positive = months.filter((m) => m.ret > 0.0005).length;
   const best = months.reduce<(typeof months)[number] | null>((b, m) => (!b || m.ret > b.ret ? m : b), null);
   const worst = months.reduce<(typeof months)[number] | null>((b, m) => (!b || m.ret < b.ret ? m : b), null);
+  const streak = longestStreak(months);
+  const mean = months.length ? months.reduce((s, m) => s + m.ret, 0) / months.length : 0;
   const label = (ym: string) => `${monthName(+ym.slice(5, 7) - 1)} ${ym.slice(0, 4)}`;
-  // La altura crece con la rentabilidad y se satura en el 5 %.
-  const height = (r: number) => `${Math.max(6, Math.min(1, Math.abs(r) / 0.05) * 100)}%`;
+  const tone = (r: number) => (r > 0.0005 ? "var(--up)" : r < -0.0005 ? "var(--down)" : undefined);
+  const stat = (title: string, value: ReactNode, note: ReactNode, color?: string) => (
+    <div className="min-w-0">
+      <div className="text-[12px] text-mute">{title}</div>
+      <div className="mt-[3px] text-[19px] font-[550] whitespace-nowrap" style={{ fontStretch: "106%", color }}>
+        {value}
+      </div>
+      <div className="mt-0.5 truncate text-[11.5px] text-mute">{note}</div>
+    </div>
+  );
   return (
     <>
-      <div className="grid gap-[3px] pb-1.5 text-center text-[11px] text-mute" style={{ gridTemplateColumns: cols }}>
+      <div className="grid items-center gap-1.5 pb-1 text-[11.5px] text-mute" style={{ gridTemplateColumns: cols }}>
         <span />
         {Array.from({ length: 12 }, (_, m) => (
-          <span key={m}>{monthName(m)}</span>
+          <span key={m} className="text-center">
+            {monthName(m)}
+          </span>
         ))}
         <span className="text-right">Año</span>
+        <span className="text-right">{benchLabel}</span>
       </div>
-      {years.map((y) => {
-        const row = byYear.get(y)!;
-        const total = row.reduce<number>((acc, r) => acc * (1 + (r ?? 0)), 1) - 1;
-        return (
-          <div key={y} className="grid h-[74px] gap-[3px] border-t border-line" style={{ gridTemplateColumns: cols }}>
-            <span className="self-center text-[11.5px] text-mute">{y}</span>
-            {row.map((r, m) => {
-              const up = r != null && r > 0.0005;
-              const down = r != null && r < -0.0005;
-              const text = "absolute inset-x-0 text-center text-[10.5px] tracking-[-0.02em] whitespace-nowrap";
-              return (
-                <div key={m} className="grid grid-rows-2 rounded-[5px] py-[5px] transition-[background] duration-100 hover:bg-wash" title={r == null ? undefined : `${label(`${y}-${String(m + 1).padStart(2, "0")}`)}: ${heatText(r)} %`}>
-                  <div className="relative">
-                    {up && <div ref={growY} className="origin-bottom absolute inset-x-px bottom-0 rounded-t-[3px] bg-up" style={{ height: height(r) }} />}
-                    {down && <span className={`${text} bottom-[3px] text-down`}>{heatText(r)}</span>}
+      <div className="flex flex-col gap-1.5">
+        {years.map((y) => {
+          const row = byYear.get(y)!;
+          const total = row.reduce<number>((acc, r) => acc * (1 + (r ?? 0)), 1) - 1;
+          const index = bench?.get(y) ?? null;
+          return (
+            <div key={y} className="grid items-center gap-1.5" style={{ gridTemplateColumns: cols }}>
+              <span className="text-[12.5px] text-ink2">{y}</span>
+              {row.map((r, m) => {
+                const name = label(`${y}-${String(m + 1).padStart(2, "0")}`);
+                if (r == null) return <div key={m} className="h-11 rounded-lg border border-dashed border-line" title={name} />;
+                const strong = Math.abs(r) / (r > 0 ? 0.06 : 0.04) > 0.35;
+                return (
+                  <div
+                    key={m}
+                    title={`${name}: ${heatText(r)} %`}
+                    className="flex h-11 items-center justify-center rounded-lg text-[12.5px] font-[550] tracking-[-0.01em] tabular-nums"
+                    style={{ background: cellBg(r), color: strong ? "var(--ink)" : tone(r) }}
+                  >
+                    {heatText(r)}
                   </div>
-                  <div className="relative border-t border-line2">
-                    {down && <div ref={growY} className="origin-top absolute inset-x-px top-0 rounded-b-[3px] bg-down" style={{ height: height(r) }} />}
-                    {up && <span className={`${text} top-[3px] text-up`}>{heatText(r)}</span>}
-                  </div>
-                </div>
-              );
-            })}
-            <div className="self-center text-right">
-              <span className="inline-block rounded-[7px] px-2 py-[5px] text-[12.5px] font-[650] whitespace-nowrap" style={{ background: heatBg(total) }}>
-                {heatText(total)}
-              </span>
+                );
+              })}
+              <div className="text-right">
+                <span className="inline-block rounded-lg px-2.5 py-[5px] text-[13.5px] font-[650] whitespace-nowrap tabular-nums" style={{ background: heatBg(total), color: tone(total) }}>
+                  {heatText(total)} %
+                </span>
+              </div>
+              <div className="text-right leading-tight">
+                {index == null ? (
+                  <span className="text-[12.5px] text-mute">—</span>
+                ) : (
+                  <>
+                    <div className="text-[12.5px] text-ink2 tabular-nums">{heatText(index)} %</div>
+                    <div className="text-[11px] tabular-nums" style={{ color: tone(total - index) }} title={`Diferencia con ${benchLabel}, en puntos porcentuales`}>
+                      {heatText(total - index)} pp
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
       {months.length > 0 && best && worst && (
-        <div className="grid grid-cols-3 gap-5 border-t border-line pt-3.5">
-          <div>
+        <div className="mt-4 grid gap-6 border-t border-line pt-3.5" style={{ gridTemplateColumns: "1.4fr repeat(4, minmax(0, 1fr))" }}>
+          <div className="min-w-0">
             <div className="text-[12px] text-mute">Meses en positivo</div>
-            <div className="mt-[3px] text-[18px] font-[550] whitespace-nowrap" style={{ fontStretch: "106%" }}>
+            <div className="mt-[3px] text-[19px] font-[550] whitespace-nowrap" style={{ fontStretch: "106%" }}>
               {positive} <span className="text-[12.5px] font-normal text-mute">de {months.length}</span>
             </div>
-            <div className="mt-[7px] flex h-1 gap-[2px]">
+            <div className="mt-[7px] flex h-1 gap-[3px]">
               <div className="rounded-[2px] bg-up" style={{ width: `${(positive / months.length) * 100}%` }} />
               <div className="flex-1 rounded-[2px] bg-down" />
             </div>
           </div>
-          <div>
-            <div className="text-[12px] text-mute">Mejor mes</div>
-            <div className="mt-[3px] text-[18px] font-[550] whitespace-nowrap" style={{ fontStretch: "106%", color: best.ret > 0 ? "var(--up)" : "var(--down)" }}>
-              {heatText(best.ret)} %
-            </div>
-            <div className="mt-0.5 text-[11.5px] text-mute">{label(best.month)}</div>
-          </div>
-          <div>
-            <div className="text-[12px] text-mute">Peor mes</div>
-            <div className="mt-[3px] text-[18px] font-[550] whitespace-nowrap" style={{ fontStretch: "106%", color: worst.ret < 0 ? "var(--down)" : "var(--up)" }}>
-              {heatText(worst.ret)} %
-            </div>
-            <div className="mt-0.5 text-[11.5px] text-mute">{label(worst.month)}</div>
-          </div>
+          {stat("Mejor mes", `${heatText(best.ret)} %`, label(best.month), tone(best.ret))}
+          {stat("Peor mes", `${heatText(worst.ret)} %`, label(worst.month), tone(worst.ret))}
+          {stat("Racha más larga", streak ? `${streak.len} ${streak.len === 1 ? "mes" : "meses"}` : "—", streak ? (streak.len === 1 ? label(streak.from) : `${label(streak.from)} – ${label(streak.to)}`) : "ningún mes en positivo")}
+          {stat("Media mensual", `${heatText(mean)} %`, `en ${months.length} ${months.length === 1 ? "mes" : "meses"}`, tone(mean))}
         </div>
       )}
     </>
