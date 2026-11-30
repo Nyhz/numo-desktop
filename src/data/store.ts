@@ -867,6 +867,24 @@ export function saveGoal(input: unknown, id?: string): Promise<Result<Goal>> {
 
 export const removeGoal = (id: string): Promise<Result> => attempt(() => commit([{ op: "delGoal", id }]));
 
+/**
+ * Deja los bloques en el orden de `ids`; solo se guardan los que cambian de sitio.
+ * Lee los bloques en su turno, para no pisar un peso que se esté guardando a la vez.
+ */
+export function reorderGoals(ids: string[]): Promise<Result> {
+  return attempt(() =>
+    exclusive(() => {
+      const { goals } = current().state;
+      const ops: Op[] = [];
+      ids.forEach((id, sortOrder) => {
+        const g = goals.find((x) => x.id === id);
+        if (g && g.sortOrder !== sortOrder) ops.push({ op: "putGoal", row: { ...g, sortOrder } });
+      });
+      return commitNow(ops);
+    }),
+  );
+}
+
 /** Asigna un activo a un bloque, lo deja sin asignar (null) o lo saca del plan. */
 export function assignAsset(assetId: string, goalId: string | null, planExcluded: boolean): Promise<Result> {
   const asset = current().state.assets.find((a) => a.id === assetId);

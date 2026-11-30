@@ -1,5 +1,5 @@
-import { Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useLocation } from "wouter";
 import { parseNumber } from "../../shared/csv.ts";
 import { buildPlan, planContribution } from "../../shared/engine/plan.ts";
@@ -8,9 +8,10 @@ import type { Goal } from "../../shared/types.ts";
 import { contributionSpan, offAfter } from "../charts/plan-math.ts";
 import { NO_BLOCK, PlanBars, PlanCurve, PlanSplit, type PlanHot } from "../charts/plan.tsx";
 import { Projection } from "../charts/projection.tsx";
-import { assignAsset, derive, removeGoal, reserveIds, saveGoal, useApp } from "../data/store.ts";
+import { assignAsset, derive, removeGoal, reorderGoals, reserveIds, saveGoal, useApp } from "../data/store.ts";
 import { eur, num, pct, pctOf, seriesColor } from "../lib/format.ts";
 import { Btn, Card, Dot, Empty, IconBtn, Kpi, Kpis, Priv, toast } from "../ui/kit.tsx";
+import { useFlip } from "../ui/motion.ts";
 import { L, THead, TRow, Table, Welcome } from "./common.tsx";
 
 const pp = (v: number) => pctOf(v);
@@ -18,8 +19,18 @@ const pp = (v: number) => pctOf(v);
 const SHORTCUTS = [500, 1000, 2500, 5000];
 const AMOUNT_KEY = "numo.aportacion";
 
+const byOrder = (a: Goal, b: Goal) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+const moveItem = <T,>(list: T[], from: number, to: number): T[] => {
+  const out = [...list];
+  out.splice(to, 0, ...out.splice(from, 1));
+  return out;
+};
+
+/** Asa de una fila: arrastrar con el ratón, o las flechas con el foco en ella. */
+type Grip = { onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => void; onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => void };
+
 /** Fila editable de un bloque: se guarda al salir del campo o con Intro. */
-function GoalRow({ goal, used }: { goal: Goal; used: number }) {
+function GoalRow({ goal, used, grip, dragging, style }: { goal: Goal; used: number; grip: Grip; dragging: boolean; style?: CSSProperties }) {
   const [name, setName] = useState(goal.name);
   const [target, setTarget] = useState(String(goal.targetPct).replace(".", ","));
   useEffect(() => {
@@ -46,7 +57,22 @@ function GoalRow({ goal, used }: { goal: Goal; used: number }) {
   };
 
   return (
-    <div className="flex items-center gap-2.5 border-t border-line px-5 py-2">
+    <div
+      data-flip={goal.id}
+      data-flip-hold={dragging ? "" : undefined}
+      className={`group/row relative flex items-center gap-2.5 border-t border-line py-2 pr-5 pl-2 ${dragging ? "z-10 rounded-[10px] border-transparent bg-raised shadow-[var(--shadow)]" : "bg-card transition-transform duration-150"}`}
+      style={style}
+    >
+      <button
+        type="button"
+        data-grip={goal.id}
+        aria-label={`Mover el bloque ${goal.name} (arrastra, o usa las flechas arriba y abajo)`}
+        title="Arrastra para cambiar el orden"
+        className={`-mr-1 inline-grid h-8 w-5 shrink-0 touch-none place-items-center rounded-md text-mute transition-opacity hover:text-ink focus-visible:opacity-100 ${dragging ? "cursor-grabbing opacity-100" : "cursor-grab opacity-40 group-hover/row:opacity-100"}`}
+        {...grip}
+      >
+        <GripVertical size={14} />
+      </button>
       <Dot color={seriesColor(goal.color)} size={8} />
       <input className="field h-8 min-w-0 flex-1" aria-label="Nombre del bloque" value={name} onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={onKey} />
       <div className="relative w-[84px] shrink-0">
@@ -59,6 +85,102 @@ function GoalRow({ goal, used }: { goal: Goal; used: number }) {
     </div>
   );
 }
+
+type Drag = { id: string; from: number; dy: number; h: number };
+
+/**
+ * Los bloques en su orden, que es también el de la gráfica. Se reordenan
+ * arrastrando el asa o con las flechas, y «Ordenar por peso» los deja de mayor a
+ * menor objetivo de una vez (no se reordenan solos: las filas saltarían
+ * mientras se ajusta un peso).
+ */
+function GoalList({ goals, usedOf }: { goals: Goal[]; usedOf: (id: string) => number }) {
+  const sorted = useMemo(() => [...goals].sort(byOrder), [goals]);
+  // El orden recién soltado, mientras el almacén lo guarda.
+  const [pending, setPending] = useState<string[] | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const turn = useRef(0);
+  const refocus = useRef<string | null>(null);
+
+  const rank = (id: string) => (pending ? pending.indexOf(id) : -1);
+  const base = pending ? [...sorted].sort((a, b) => (rank(a.id) < 0 ? 1e9 : rank(a.id)) - (rank(b.id) < 0 ? 1e9 : rank(b.id))) : sorted;
+  const to = drag ? Math.round(drag.from + drag.dy / drag.h) : -1;
+  const shown = drag ? moveItem(base, drag.from, to) : base;
+  const box = useFlip<HTMLDivElement>(shown.map((g) => g.id).join());
+
+  // Al mover con el teclado la fila cambia de sitio: el foco ha de seguir en su asa.
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    box.current?.querySelector<HTMLElement>(`[data-grip="${refocus.current}"]`)?.focus();
+    refocus.current = null;
+  });
+
+  const persist = async (order: Goal[]) => {
+    const ids = order.map((g) => g.id);
+    if (ids.join() === sorted.map((g) => g.id).join()) return;
+    const mine = ++turn.current;
+    setPending(ids);
+    const res = await reorderGoals(ids);
+    if (mine === turn.current) setPending(null);
+    if (!res.ok) toast(res.error, { tone: "error" });
+  };
+
+  const gripFor = (g: Goal, from: number): Grip => ({
+    onPointerDown: (e) => {
+      if (e.button !== 0 || base.length < 2) return;
+      e.preventDefault();
+      const h = e.currentTarget.closest<HTMLElement>("[data-flip]")!.offsetHeight;
+      const startY = e.clientY;
+      // Sin salirse de la lista.
+      const clamp = (dy: number) => Math.max(-from * h, Math.min((base.length - 1 - from) * h, dy));
+      setDrag({ id: g.id, from, dy: 0, h });
+      document.body.style.cursor = "grabbing";
+      const move = (ev: PointerEvent) => setDrag((d) => d && { ...d, dy: clamp(ev.clientY - startY) });
+      const end = (ev: PointerEvent) => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+        document.body.style.cursor = "";
+        setDrag(null);
+        const dest = Math.round(from + clamp(ev.clientY - startY) / h);
+        if (ev.type === "pointerup" && dest !== from) void persist(moveItem(base, from, dest));
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+    },
+    onKeyDown: (e) => {
+      const dest = e.key === "ArrowUp" ? from - 1 : e.key === "ArrowDown" ? from + 1 : -1;
+      if (dest < 0 || dest >= base.length) return;
+      e.preventDefault();
+      refocus.current = g.id;
+      void persist(moveItem(base, from, dest));
+    },
+  });
+
+  return (
+    <div ref={box} className={`relative ${drag ? "select-none" : ""}`}>
+      {shown.map((g, i) => {
+        const dragging = drag?.id === g.id;
+        return (
+          <GoalRow
+            key={g.id}
+            goal={g}
+            used={usedOf(g.id)}
+            grip={gripFor(g, i)}
+            dragging={dragging}
+            // La fila arrastrada va ya en su hueco nuevo: el resto del desplazamiento la deja bajo el cursor.
+            // Las demás se apartan animadas (useFlip); al soltar, la arrastrada se asienta con la transición.
+            style={dragging ? { transform: `translateY(${drag.dy - (to - drag.from) * drag.h}px)` } : undefined}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/** Los bloques de mayor a menor objetivo; los que empatan, en el orden que tenían. */
+const byWeight = (goals: Goal[]) => [...goals].sort(byOrder).sort((a, b) => b.targetPct - a.targetPct);
 
 export function Plan() {
   const state = useApp((s) => (s.demo ?? s.loaded).state);
@@ -134,6 +256,16 @@ export function Plan() {
       if (res.ok) return;
       toast(res.error, { tone: "error" });
       setDraft((cur) => Object.fromEntries(Object.entries(cur).filter(([id]) => id !== goal.id)));
+    });
+  };
+
+  const sortedByWeight = byWeight(goals).every((g, i, list) => i === 0 || list[i - 1]!.sortOrder < g.sortOrder);
+  const sortByWeight = () => {
+    // Detrás de los pesos que aún se estén guardando, para ordenar con los definitivos.
+    const ids = byWeight(goals).map((g) => g.id);
+    saving.current = saving.current.then(async () => {
+      const res = await reorderGoals(ids);
+      if (!res.ok) toast(res.error, { tone: "error" });
     });
   };
 
@@ -303,12 +435,22 @@ export function Plan() {
       </div>
 
       <div className="flex flex-wrap items-start gap-5">
-        <Card title="Bloques del plan" pad={false} className="flex-[1_1_340px]" aside={<span className={sumOff ? "font-[550] text-acc" : "text-mute"}>suman {pp(plan.targetSum)}</span>}>
-          {[...goals]
-            .sort((a, b) => a.sortOrder - b.sortOrder)
-            .map((g) => (
-              <GoalRow key={g.id} goal={g} used={plan.buckets.find((b) => b.goal?.id === g.id)?.positions.length ?? 0} />
-            ))}
+        <Card
+          title="Bloques del plan"
+          pad={false}
+          className="flex-[1_1_340px]"
+          aside={
+            <>
+              {!sortedByWeight && (
+                <Btn size="sm" variant="ghost" className="-my-1" onClick={sortByWeight}>
+                  Ordenar por peso
+                </Btn>
+              )}
+              <span className={sumOff ? "font-[550] text-acc" : "text-mute"}>suman {pp(plan.targetSum)}</span>
+            </>
+          }
+        >
+          <GoalList goals={goals} usedOf={(id) => plan.buckets.find((b) => b.goal?.id === id)?.positions.length ?? 0} />
           <form
             className="flex items-center gap-2.5 border-t border-line px-5 py-3"
             onSubmit={(e) => {
@@ -358,7 +500,7 @@ export function Plan() {
                         <Dot color={g ? seriesColor(g.color) : "var(--line2)"} size={8} />
                         <select className="field h-8" aria-label={`Bloque de ${a.name}`} disabled={a.planExcluded} value={a.goalId ?? ""} onChange={(e) => void set(e.target.value || null, false)}>
                           <option value="">Sin bloque</option>
-                          {state.goals.map((x) => (
+                          {[...state.goals].sort(byOrder).map((x) => (
                             <option key={x.id} value={x.id}>
                               {x.name}
                             </option>

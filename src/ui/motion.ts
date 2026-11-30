@@ -65,6 +65,7 @@ export function useFlash<T extends HTMLElement>(value: number | null | undefined
  * Filas que se desplazan a su sitio nuevo al reordenar, en vez de recolocarse de
  * golpe. Se pone la referencia en el contenedor (que ha de ser `relative`) y
  * `data-flip="<clave>"` en cada fila; `order` cambia cuando cambia el orden.
+ * La fila con `data-flip-hold` (la que se arrastra) se mueve por su cuenta.
  */
 export function useFlip<T extends HTMLElement>(order: string): RefObject<T | null> {
   const ref = useRef<T>(null);
@@ -79,7 +80,7 @@ export function useFlip<T extends HTMLElement>(order: string): RefObject<T | nul
       const top = row.offsetTop;
       next.set(key, top);
       const before = tops.current.get(key);
-      if (!still && before != null && before !== top) row.animate([{ transform: `translateY(${before - top}px)` }, { transform: "none" }], { duration: 320, easing: EASE });
+      if (!still && before != null && before !== top && row.dataset.flipHold == null) row.animate([{ transform: `translateY(${before - top}px)` }, { transform: "none" }], { duration: 320, easing: EASE });
     }
     tops.current = next;
   }, [order]);
