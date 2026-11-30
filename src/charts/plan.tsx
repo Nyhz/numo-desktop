@@ -1,8 +1,7 @@
-import { useMemo, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import type { Allocation, Plan, PlanBucket } from "../../shared/engine/plan.ts";
 import type { Goal } from "../../shared/types.ts";
 import { eur, pctOf } from "../lib/format.ts";
-import { usePrivate } from "../ui/privacy.ts";
 import { barScale, deviationCurve, offAfter, scaleTicks } from "./plan-math.ts";
 
 // Visualizaciones de la pantalla Plan: una barra por bloque sobre una escala
@@ -28,6 +27,35 @@ const COLS = "minmax(0,170px) minmax(0,1fr) 176px";
  */
 const hatch = (gap: number) => `repeating-linear-gradient(135deg, color-mix(in oklab, var(--mute) 80%, transparent) 0 2px, transparent 2px ${gap}px)`;
 
+// ── Tooltip ────────────────────────────────────────────────────────────────
+
+type TipAt = { x: number; y: number; w: number };
+
+/** Dónde está el cursor dentro de `box` (que ha de ser `relative`). */
+const tipAt = (e: MouseEvent, box: RefObject<HTMLElement | null>): TipAt | null => {
+  const r = box.current?.getBoundingClientRect();
+  return r ? { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width } : null;
+};
+
+/** Tarjeta que sigue al cursor, encima de él; en la mitad derecha se abre hacia la izquierda. */
+function Tip({ at, title, sub, rows }: { at: TipAt; title: ReactNode; sub?: ReactNode; rows: Array<[string, ReactNode]> }) {
+  return (
+    <div
+      className="pointer-events-none absolute z-20 min-w-[190px] animate-[fade-in_.14s_ease-out] rounded-xl border border-line2 bg-raised px-3 py-2.5 text-[12px]"
+      style={{ left: at.x, top: at.y, transform: `translate(${at.x < at.w * 0.6 ? "12px" : "calc(-100% - 12px)"}, calc(-100% - 10px))`, boxShadow: "var(--shadow-pop)" }}
+    >
+      <div className="font-semibold text-ink">{title}</div>
+      {sub && <div className="mb-1.5 text-mute">{sub}</div>}
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex items-center gap-2 py-[1.5px]">
+          <span className="flex-1 text-ink2">{label}</span>
+          <span className="pl-3.5 font-semibold whitespace-nowrap">{value}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ── Una barra por bloque ───────────────────────────────────────────────────
 
 /**
@@ -50,11 +78,13 @@ export function PlanBars({
   /** Sube o baja un punto el objetivo del bloque. */
   onStep: (goal: Goal, delta: number) => void;
 }) {
-  const hidden = usePrivate();
   const scale = barScale(plan, alloc);
   const after = new Map(alloc.map((a) => [a.goal.id, a.weightAfterPct]));
   const x = (v: number) => pos((v / scale) * 100);
   const hotBucket = hot ? plan.buckets.find((b) => bucketKey(b) === hot.block) : undefined;
+  const box = useRef<HTMLDivElement>(null);
+  const [tip, setTip] = useState<{ at: TipAt; bucket: PlanBucket; asset: string } | null>(null);
+  const tipPos = tip && tip.bucket.positions.find((p) => p.asset.id === tip.asset);
   const info = hotBucket ? (
     <>
       {hotBucket.goal?.name ?? "Sin bloque"} · <span className="priv">{eur(hotBucket.valueEur, 0)}</span> ·{" "}
@@ -66,7 +96,14 @@ export function PlanBars({
 
   return (
     <>
-      <div onMouseLeave={() => onHover(null)} className="mt-[26px]">
+      <div
+        ref={box}
+        onMouseLeave={() => {
+          onHover(null);
+          setTip(null);
+        }}
+        className="relative mt-[26px]"
+      >
         <div className="-mx-2 grid items-center gap-4 px-2" style={{ gridTemplateColumns: COLS }}>
           <span />
           <div className="relative h-[18px]">
@@ -114,7 +151,7 @@ export function PlanBars({
               </div>
 
               <div className="relative h-[38px] border-l border-line2">
-                <div className="absolute inset-y-0 left-0 flex gap-[2px]" style={{ width: x(b.weightPct) }}>
+                <div className="absolute inset-y-0 left-0 flex gap-[2px]" style={{ width: x(b.weightPct) }} onMouseLeave={() => setTip(null)}>
                   {b.positions.map((p, n) => {
                     const share = plan.totalEur > 0 ? (p.valueEur / plan.totalEur) * 100 : 0;
                     const isHot = hot?.asset === p.asset.id;
@@ -122,8 +159,11 @@ export function PlanBars({
                     return (
                       <div
                         key={p.asset.id}
-                        title={hidden ? `${p.asset.name} · ${pp(share)}` : `${p.asset.name} · ${eur(p.valueEur, 0)} · ${pp(share)}`}
                         onMouseEnter={() => onHover({ block: key, asset: p.asset.id })}
+                        onMouseMove={(e) => {
+                          const at = tipAt(e, box);
+                          if (at) setTip({ at, bucket: b, asset: p.asset.id });
+                        }}
                         className="flex min-w-[2px] items-center overflow-hidden rounded-[5px] text-[12px] transition-[background] duration-150"
                         style={{ flex: `${Math.max(p.valueEur, 0)} 1 0`, background: `color-mix(in oklab, ${tint} ${strength}%, var(--card))` }}
                       >
@@ -165,6 +205,18 @@ export function PlanBars({
             </div>
           );
         })}
+        {tip && tipPos && (
+          <Tip
+            at={tip.at}
+            title={tipPos.asset.name}
+            sub={tip.bucket.goal?.name ?? "Sin bloque"}
+            rows={[
+              ["Valor", <span className="priv">{eur(tipPos.valueEur, 0)}</span>],
+              ["Peso en el plan", pp(plan.totalEur > 0 ? (tipPos.valueEur / plan.totalEur) * 100 : 0)],
+              ...(tip.bucket.positions.length > 1 ? [["Dentro del bloque", pp(tip.bucket.valueEur > 0 ? (tipPos.valueEur / tip.bucket.valueEur) * 100 : 0)] as [string, ReactNode]] : []),
+            ]}
+          />
+        )}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-[18px] text-[12px] text-mute">
@@ -282,23 +334,43 @@ export function PlanCurve({ plan, amount, max, onPick }: { plan: Plan; amount: n
 
 /** Barra de 40 px repartida entre los bloques que reciben y, por bloque, importe y peso antes → después. */
 export function PlanSplit({ alloc, amount }: { alloc: Allocation[]; amount: number }) {
-  const hidden = usePrivate();
+  const box = useRef<HTMLDivElement>(null);
+  const [tip, setTip] = useState<{ at: TipAt; goal: string } | null>(null);
   const recv = alloc.filter((a) => a.amountEur > 0).sort((a, b) => b.amountEur - a.amountEur);
   // Céntimos solo si el reparto los tiene: con ellos, las partes suman exactamente la aportación.
   const digits = recv.some((a) => Math.abs(a.amountEur - Math.round(a.amountEur)) > 0.004) ? 2 : 0;
   return (
     <>
-      <div className="flex h-10 gap-[3px]">
+      <div ref={box} className="relative flex h-10 gap-[3px]" onMouseLeave={() => setTip(null)}>
         {recv.map((a) => (
           <div
             key={a.goal.id}
-            title={hidden ? a.goal.name : `${a.goal.name} · +${eur(a.amountEur, digits)}`}
+            onMouseMove={(e) => {
+              const at = tipAt(e, box);
+              if (at) setTip({ at, goal: a.goal.id });
+            }}
             className="flex min-w-[3px] items-center overflow-hidden rounded-[7px] px-2.5 text-[12.5px] font-semibold whitespace-nowrap transition-[flex] duration-300"
             style={{ flex: `${a.amountEur} 1 0`, background: "color-mix(in oklab, var(--up) 62%, var(--card))" }}
           >
             <span style={{ opacity: a.amountEur / amount > 0.14 ? 1 : 0 }}>{a.goal.name}</span>
           </div>
         ))}
+        {(() => {
+          const a = tip && recv.find((r) => r.goal.id === tip.goal);
+          return (
+            a && (
+              <Tip
+                at={tip.at}
+                title={a.goal.name}
+                rows={[
+                  ["Aportar", <span className="priv text-up">+{eur(a.amountEur, digits)}</span>],
+                  ["Peso", `${pp(a.weightBeforePct)} → ${pp(a.weightAfterPct)}`],
+                  ["Objetivo", target(a.targetPct)],
+                ]}
+              />
+            )
+          );
+        })()}
       </div>
       <div className="mt-3">
         {recv.map((a) => (
