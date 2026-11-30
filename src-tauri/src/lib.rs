@@ -29,6 +29,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 /// Migraciones en orden. `PRAGMA user_version` recuerda la última aplicada.
 /// Nunca se edita una ya publicada: se añade otra al final.
@@ -906,6 +907,8 @@ async fn install_update(app: AppHandle, on_progress: tauri::ipc::Channel<u8>) ->
         )
         .await
         .map_err(|e| format!("No se pudo instalar la versión nueva: {e}"))?;
+    // Reiniciar no pasa por el cierre normal: se guarda aquí para volver a la misma ventana.
+    let _ = app.save_window_state(WINDOW_STATE);
     app.restart();
 }
 
@@ -944,6 +947,9 @@ fn smoke_done(app: AppHandle, ok: bool, report: String) {
     app.exit(if ok { 0 } else { 1 });
 }
 
+/// Lo que se recuerda de la ventana entre sesiones.
+const WINDOW_STATE: StateFlags = StateFlags::SIZE.union(StateFlags::POSITION).union(StateFlags::MAXIMIZED).union(StateFlags::FULLSCREEN);
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default();
@@ -960,6 +966,13 @@ pub fn run() {
         }));
     }
     builder
+        // La ventana se abre donde y como se cerró. Solo sitio, tamaño y si estaba
+        // maximizada o a pantalla completa: la barra de título es siempre la nuestra.
+        .plugin({
+            let state = tauri_plugin_window_state::Builder::default().with_state_flags(WINDOW_STATE);
+            // Con otra carpeta de datos (pruebas), otra ventana guardada: no mueve la de verdad.
+            if std::env::var_os("NUMO_DATA_DIR").is_some() { state.with_filename(".window-state-pruebas.json") } else { state }.build()
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
