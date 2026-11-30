@@ -153,7 +153,6 @@ export function PlanBars({
               <div className="relative h-[38px] border-l border-line2">
                 <div className="absolute inset-y-0 left-0 flex gap-[2px]" style={{ width: x(b.weightPct) }} onMouseLeave={() => setTip(null)}>
                   {b.positions.map((p, n) => {
-                    const share = plan.totalEur > 0 ? (p.valueEur / plan.totalEur) * 100 : 0;
                     const isHot = hot?.asset === p.asset.id;
                     const strength = Math.max(14, (goal ? 62 : 40) - n * (goal ? 14 : 9)) + (isHot ? 24 : 0);
                     return (
@@ -164,14 +163,10 @@ export function PlanBars({
                           const at = tipAt(e, box);
                           if (at) setTip({ at, bucket: b, asset: p.asset.id });
                         }}
-                        className="flex min-w-[2px] items-center overflow-hidden rounded-[5px] text-[12px] transition-[background] duration-150"
+                        // Sin rótulo: el nombre del activo va en el tooltip.
+                        className="min-w-[2px] rounded-[5px] transition-[background] duration-150"
                         style={{ flex: `${Math.max(p.valueEur, 0)} 1 0`, background: `color-mix(in oklab, ${tint} ${strength}%, var(--card))` }}
-                      >
-                        {/* El rótulo solo cabe en los tramos que ocupan más del 15 % del ancho. */}
-                        <span className="truncate px-[9px] font-[550]" style={{ opacity: share / scale > 0.15 ? 1 : 0 }}>
-                          {p.asset.name}
-                        </span>
-                      </div>
+                      />
                     );
                   })}
                 </div>
