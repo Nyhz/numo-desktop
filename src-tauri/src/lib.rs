@@ -968,6 +968,7 @@ pub fn run() {
     builder
         // La ventana se abre donde y como se cerró. Solo sitio, tamaño y si estaba
         // maximizada o a pantalla completa: la barra de título es siempre la nuestra.
+        // Si está visible no lo decide el plugin: se enseña siempre, en `setup`.
         .plugin({
             let state = tauri_plugin_window_state::Builder::default().with_state_flags(WINDOW_STATE);
             // Con otra carpeta de datos (pruebas), otra ventana guardada: no mueve la de verdad.
@@ -977,6 +978,13 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            // La ventana nace oculta (`visible: false` en tauri.conf.json) y se enseña aquí,
+            // cuando el plugin ya la ha puesto en su sitio: si naciera visible se la vería
+            // un instante en el sitio por defecto antes de saltar al guardado.
+            if let Some(window) = app.get_webview_window("main") {
+                window.show()?;
+                let _ = window.set_focus();
+            }
             // NUMO_DATA_DIR permite probar sin tocar los datos reales.
             let dir = match std::env::var_os("NUMO_DATA_DIR") {
                 Some(d) => PathBuf::from(d),
