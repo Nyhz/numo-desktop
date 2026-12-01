@@ -1,4 +1,5 @@
 import { addDays, dayNum, isIsoDate, isoOf, todayIso } from "../../shared/dates.ts";
+import { sourceBehind } from "../../shared/engine/health.ts";
 import { SOURCE_BY_ISIN, type AppState, type AssetKind, type Point, type PriceSource } from "../../shared/types.ts";
 import type { Meta, Op } from "./backend.ts";
 
@@ -763,6 +764,33 @@ export async function syncMarket(
       issues.push({ what: a.name, message: why });
       failed(a.id, why);
       continue;
+    }
+    // La fuente responde, pero con retraso: ya hay sesiones cerradas después de su
+    // último precio (Nasdaq tardó días en publicar los cierres tras Acción de Gracias).
+    // Se pregunta también al respaldo y de él se toma solo lo posterior. Si el respaldo
+    // no responde o no tiene nada más nuevo, se sigue con lo de la fuente, sin aviso.
+    const last = pts[pts.length - 1]![0];
+    if (!via && sourceBehind(a, last, today)) {
+      try {
+        let newer: Point[] = [];
+        let backup = "";
+        if (src === "fundinfo") {
+          newer = await ftPrices(get, id, a.currency, null, today);
+          backup = "Financial Times";
+        } else if (a.symbol && !limited) {
+          const q = await yahooChart(get, a.symbol, last, today);
+          if (!q.currency || q.currency === a.currency) newer = q.points;
+          backup = "Yahoo Finance";
+        }
+        newer = newer.filter(([d]) => d > last && d <= today);
+        if (newer.length) {
+          pts = [...pts, ...newer];
+          via = backup;
+          why = `${PRIMARY_NAME[src]}: va con retraso, su último precio es del ${+last.slice(8, 10)}/${+last.slice(5, 7)}`;
+        }
+      } catch (e) {
+        if (message(e).includes("429")) limited = true;
+      }
     }
     // Las bolsas dan el histórico ya ajustado por los splits (en unidades de hoy).
     // Por eso: (1) en la primera descarga no se ve ningún salto, y los splits hay que

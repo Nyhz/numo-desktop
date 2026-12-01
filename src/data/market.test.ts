@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Asset } from "../../shared/types.ts";
 import { EMPTY_STATE, type Op } from "./backend.ts";
 import {
@@ -315,6 +315,98 @@ describe("bolsas y fundinfo", () => {
   it("comprueba un fondo por ISIN antes de guardarlo", async () => {
     const probe = await probeSource(async () => fundinfo, { priceSource: "fundinfo", symbol: null, isin: "ES0146309002", currency: "EUR" });
     expect(probe).toMatchObject({ price: 208.1853, date: "2026-11-20", currency: "EUR", name: "Fondo de Prueba", kind: "fund" });
+  });
+
+  describe("una fuente que responde con retraso", () => {
+    afterEach(() => vi.useRealTimers());
+    /** Fija el día de hoy (hora local) sin tocar los temporizadores. */
+    const todayIs = (y: number, m: number, d: number, h = 12) => vi.useFakeTimers({ toFake: ["Date"], now: new Date(y, m - 1, d, h) });
+
+    const goog = asset("u", { priceSource: "nasdaq", symbol: "GOOG", currency: "USD", kind: "stock" });
+    const stored: Array<[string, number]> = [["2026-11-24", 276.58], ["2026-11-25", 270.98]];
+    const nasdaqUpTo = (...rows: Array<[string, string]>) => JSON.stringify({ data: { tradesTable: { rows: rows.map(([date, close]) => ({ date, close })) } } });
+    // Lo que pasó de verdad: el histórico de Nasdaq se quedó en el miércoles 25 (el 26 fue Acción de Gracias).
+    const stuck = nasdaqUpTo(["11/25/2026", "$270.98"], ["11/24/2026", "$276.58"]);
+    const yahooDays = (currency: string, ...days: Array<[number, number]>) =>
+      JSON.stringify({ chart: { error: null, result: [{ meta: { currency, symbol: "GOOG", gmtoffset: 0 }, timestamp: days.map(([d]) => Date.UTC(2026, 10, d) / 1000), indicators: { quote: [{ close: days.map(([, c]) => c) }] } }] } });
+    const run = async (nasdaq: string, yahoo: string | Error) => {
+      const asked: string[] = [];
+      const get = async (url: string) => {
+        asked.push(url.includes("api.nasdaq.com") ? "nasdaq" : url.includes("finance.yahoo.com") ? "yahoo" : "otro");
+        if (url.includes("api.nasdaq.com")) return nasdaq;
+        if (url.includes("finance.yahoo.com")) {
+          if (yahoo instanceof Error) throw yahoo;
+          return yahoo;
+        }
+        throw new Error("inesperado: " + url);
+      };
+      const { ops, issues } = await syncMarket({ ...EMPTY_STATE, assets: [goog], prices: { u: stored } }, {}, get, true);
+      const meta = Object.fromEntries(ops.flatMap((o) => (o.op === "meta" ? [[o.key, o.value]] : [])));
+      return { asked: asked.filter((a) => a !== "otro"), prices: ops.flatMap((o) => (o.op === "prices" ? [o.points] : [])), meta, issues: issues.filter((i) => i.what === "u") };
+    };
+
+    it("pide al respaldo lo posterior al último precio de la bolsa, y lo anota", async () => {
+      todayIs(2026, 12, 1, 1);
+      const r = await run(stuck, yahooDays("USD", [25, 999], [27, 272.44], [30, 291.78]));
+      expect(r.asked).toEqual(["nasdaq", "yahoo"]);
+      // Lo que la bolsa sí tiene es suyo: del respaldo solo entra lo que viene después.
+      expect(r.prices).toEqual([[["2026-11-24", 276.58], ["2026-11-25", 270.98], ["2026-11-27", 272.44], ["2026-11-30", 291.78]]]);
+      expect(JSON.parse(r.meta["backup:asset:u"]!)).toMatchObject({ source: "Yahoo Finance", message: "Nasdaq: va con retraso, su último precio es del 25/11" });
+      expect(r.meta["fetched:asset:u"]).toBeTruthy();
+      expect(r.meta["failed:asset:u"]).toBeUndefined();
+      expect(r.issues).toHaveLength(1);
+    });
+
+    it("también cuando solo falta una sesión, que todavía no se marcaría como atrasado", async () => {
+      // Lunes 30 por la noche: falta el viernes 27. El lunes aún no tiene cierre y no cuenta.
+      todayIs(2026, 11, 30, 23);
+      const r = await run(stuck, yahooDays("USD", [27, 272.44]));
+      expect(r.prices[0]!.at(-1)).toEqual(["2026-11-27", 272.44]);
+    });
+
+    it("no molesta al respaldo si la bolsa va al día", async () => {
+      todayIs(2026, 12, 1, 1);
+      const r = await run(nasdaqUpTo(["11/30/2026", "$291.78"], ["11/27/2026", "$272.44"], ["11/25/2026", "$270.98"]), new Error("no debería pedirse"));
+      expect(r.asked).toEqual(["nasdaq"]);
+      expect(r.meta["backup:asset:u"]).toBeUndefined();
+      // El festivo no cuenta: el viernes 27, con la bolsa en el miércoles 25, no falta nada.
+      todayIs(2026, 11, 27, 10);
+      expect((await run(stuck, new Error("no debería pedirse"))).asked).toEqual(["nasdaq"]);
+    });
+
+    it("si el respaldo falla, no tiene nada más nuevo o cotiza en otra divisa, se queda con lo de la bolsa y sin avisos", async () => {
+      todayIs(2026, 12, 1, 1);
+      for (const yahoo of [new Error("HTTP 500"), yahooDays("USD", [24, 276.58], [25, 270.98]), yahooDays("EUR", [27, 250], [30, 260])]) {
+        const r = await run(stuck, yahoo);
+        expect(r.asked).toEqual(["nasdaq", "yahoo"]);
+        expect(r.prices).toEqual([[["2026-11-24", 276.58], ["2026-11-25", 270.98]]]);
+        expect(r.meta["fetched:asset:u"]).toBeTruthy();
+        expect(r.meta["failed:asset:u"]).toBeUndefined();
+        expect(r.meta["backup:asset:u"]).toBeUndefined();
+        expect(r.issues).toEqual([]);
+      }
+    });
+
+    it("en un fondo espera a que pasen los días que tarda en publicarse su valor", async () => {
+      const fund = asset("f", { priceSource: "fundinfo", isin: "ES0146309002", kind: "fund" });
+      const sheet = (when: string) => `<span class="mod-ui-data-list__label">Price (EUR)</span><span class="mod-ui-data-list__value">210.50</span><div>Data delayed, as of ${when}.</div>`;
+      const go = async () => {
+        const asked: string[] = [];
+        const { ops } = await syncMarket({ ...EMPTY_STATE, assets: [fund], prices: { f: [["2026-11-19", 212.2882]] } }, {}, async (url) => {
+          asked.push(url.includes("fundinfo.com") ? "fundinfo" : "ft");
+          return url.includes("fundinfo.com") ? fundinfo : sheet("Nov 27 2026");
+        }, true);
+        return { asked, prices: ops.flatMap((o) => (o.op === "prices" ? [o.points] : [])) };
+      };
+      // fundinfo da el valor del viernes 20. El jueves 26 faltan tres sesiones: lo normal en un fondo.
+      todayIs(2026, 11, 26);
+      expect((await go()).asked).toEqual(["fundinfo"]);
+      // El martes 1 ya faltan seis: se pregunta a Financial Times.
+      todayIs(2026, 12, 1);
+      const late = await go();
+      expect(late.asked).toEqual(["fundinfo", "ft"]);
+      expect(late.prices).toEqual([[["2026-11-20", 208.1853], ["2026-11-27", 210.5]]]);
+    });
   });
 });
 

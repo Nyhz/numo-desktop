@@ -186,7 +186,7 @@ export function Activos() {
           </THead>
           {shown.map(({ asset: a, health: h, position: p }) => {
             const st = STATUS[h.status];
-            // Si la fuente principal falló y el precio vino del respaldo, se dice.
+            // Si la fuente principal falló o iba con retraso y el precio vino del respaldo, se dice.
             const backup = parseFailure(meta[`backup:asset:${a.id}`]) as (Failure & { source?: string }) | null;
             const why = backup && h.status === "ok" ? `por respaldo (${backup.source ?? "otra fuente"}) · ${backup.message}` : reason(a, h, example);
             return (

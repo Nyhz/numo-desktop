@@ -120,6 +120,15 @@ export function sessionsBetween(from: string, to: string, everyDay: boolean, cal
   return n;
 }
 
+/**
+ * Si una fuente cuyo último precio es de `lastDate` va con retraso: ya hay sesiones
+ * cerradas después de ese día. En los fondos, más de las que tarda en publicarse su
+ * valor liquidativo. No es el aviso de «atrasado» (ese tolera un festivo): sirve para
+ * decidir si merece la pena preguntar a la fuente de respaldo.
+ */
+export const sourceBehind = (asset: Pick<Asset, "kind" | "priceSource"> & { currency?: string }, lastDate: string, today: string): boolean =>
+  sessionsBetween(lastDate, today, asset.kind === "crypto", calendarOf(asset)) > (asset.kind === "fund" ? TOLERANCE.fund : 0);
+
 export function parseFailure(raw: string | undefined): Failure | null {
   if (!raw) return null;
   try {
