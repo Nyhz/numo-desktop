@@ -4,11 +4,12 @@ import { txsToCsv } from "../../shared/csv.ts";
 import { todayIso } from "../../shared/dates.ts";
 import { fxHealth } from "../../shared/engine/health.ts";
 import { ACCENTS, useAccent, useTheme } from "../App.tsx";
-import { backend, backupProblem, checkUpdate, chooseCloudFolder, cloudFolder, connectionStatus, installUpdate, isExample, refreshBackups, saveSecret, setDemo, stopCloud, sync, type Service, useApp } from "../data/store.ts";
+import { backend, backupProblem, checkUpdate, cloudFolder, connectionStatus, installUpdate, isExample, refreshBackups, saveSecret, setDemo, stopCloud, sync, type Service, useApp } from "../data/store.ts";
 import { saveText } from "../lib/export.ts";
-import { ago, dateBrief, dateShort, num } from "../lib/format.ts";
+import { ago, dateBrief, num } from "../lib/format.ts";
 import { openDialog } from "../ui/dialogs.ts";
 import { usePattern } from "../ui/privacy.ts";
+import { pickCloudFolder } from "../features/cloudFolder.ts";
 import { Btn, toast } from "../ui/kit.tsx";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
@@ -151,11 +152,8 @@ function Cloud() {
 
   const choose = async () => {
     setBusy(true);
-    const res = await chooseCloudFolder();
+    await pickCloudFolder();
     setBusy(false);
-    if (!res.ok) return toast(res.error, { tone: "error" });
-    if (!res.value) return;
-    toast(res.value.restored ? `Datos recuperados de la copia del ${dateShort(res.value.restored.slice(5, 15))}. Desde ahora Numo se usa en este equipo.` : "Carpeta lista: la copia de Numo se guarda ahí y se renueva con cada cambio");
   };
   const stop = async () => {
     const res = await stopCloud();

@@ -24,7 +24,8 @@ whenChanged(() => {
 
 /** Pide el estado de las copias; con `run`, antes se hace la diaria si falta y se pone al día la de la nube. */
 export async function refreshBackups(run: boolean): Promise<BackupStatus | null> {
-  if (!backend.native && !new URLSearchParams(location.search).has("equipo")) return null;
+  // En la vista previa web solo hay copias de mentira si se piden (`?equipo=…`, `?nube=perdida`).
+  if (!backend.native && !["equipo", "nube"].some((k) => new URLSearchParams(location.search).has(k))) return null;
   if (s.info?.smoke) return null;
   lastBackupCheck = Date.now();
   try {

@@ -38,10 +38,14 @@ export const browserBackend: Backend = {
   // La vista previa no tiene base de datos ni acceso a carpetas.
   cloudPick: async () => null,
   cloudClaim: async () => {},
-  // `?equipo=Nombre` simula que la carpeta de la nube la usa otro equipo.
+  // `?equipo=Nombre` simula que la carpeta de la nube la usa otro equipo; `?nube=perdida`, que ya no aparece.
   backupStatus: async () => {
     const other = new URLSearchParams(location.search).get("equipo");
-    return { localLast: null, localCount: 0, localError: null, cloudDir: other ? "/nube/numo-app/copias" : null, cloudLast: other ? todayIso() : null, cloudCount: other ? 3 : 0, cloudError: null, cloudOwner: other ? { id: "otro", name: other, since: "2026-11-02" } : null };
+    if (new URLSearchParams(location.search).get("nube") === "perdida") {
+      const cloudError = "No se encuentra la carpeta de Numo en la nube (/nube/numo-app). Si la has movido, vuelve a elegirla en Ajustes → Copia en la nube.";
+      return { localLast: todayIso(), localCount: 9, localError: null, cloudDir: "/nube/numo-app/copias", cloudLast: null, cloudCount: 0, cloudError, cloudMissing: true, cloudOwner: null };
+    }
+    return { localLast: null, localCount: 0, localError: null, cloudDir: other ? "/nube/numo-app/copias" : null, cloudLast: other ? todayIso() : null, cloudCount: other ? 3 : 0, cloudError: null, cloudMissing: false, cloudOwner: other ? { id: "otro", name: other, since: "2026-11-02" } : null };
   },
   archiveReport: async () => null,
   startupError: async () => null,

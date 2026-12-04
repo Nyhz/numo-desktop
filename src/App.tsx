@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Link, Route, Router, Switch, useLocation } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
 import { backend, backupOnFocus, backupProblem, hideUpdate, installUpdate, isExample, setDemo, setScope, sync, updateOnFocus, useApp, useDriftedYears, useForeignPending, useHealth } from "./data/store.ts";
+import { pickCloudFolder } from "./features/cloudFolder.ts";
 import { Dialogs } from "./features/dialogs.tsx";
 import { ago, seriesColor } from "./lib/format.ts";
 import { Activo } from "./pages/Activo.tsx";
@@ -295,6 +296,47 @@ function BackupNotice({ open }: { open: boolean }) {
   );
 }
 
+/**
+ * Las copias no están saliendo: se dice arriba, a la vista, con lo que hay que
+ * hacer. Que Numo esté en otro equipo tiene su propio diálogo.
+ */
+function BackupBanner() {
+  const backups = useApp((s) => s.backups);
+  const [, go] = useLocation();
+  const [busy, setBusy] = useState(false);
+  const problem = backupProblem(backups);
+  if (!problem || backups?.cloudOwner) return null;
+  const missing = !!backups?.cloudMissing;
+  const choose = async () => {
+    setBusy(true);
+    await pickCloudFolder();
+    setBusy(false);
+  };
+  return (
+    <div role="alert" className="mx-7 mb-1 flex items-center gap-3 rounded-xl border border-line2 bg-raised px-3.5 py-2 text-[12.5px]" style={{ boxShadow: "var(--shadow-active)" }}>
+      <DatabaseBackup size={15} className="shrink-0 text-acc" />
+      <span className="min-w-0 flex-1 text-pretty">
+        {missing ? (
+          <>
+            <span className="font-[550]">Numo no encuentra tu carpeta de la nube.</span> <span className="text-ink2">Hasta que la elijas de nuevo, las copias solo se guardan en este equipo.</span>
+          </>
+        ) : (
+          problem
+        )}
+      </span>
+      {missing ? (
+        <Btn size="sm" variant="cta" disabled={busy} onClick={() => void choose()}>
+          Elegir carpeta…
+        </Btn>
+      ) : (
+        <Btn size="sm" onClick={() => go("/ajustes")}>
+          Ver en Ajustes
+        </Btn>
+      )}
+    </div>
+  );
+}
+
 /** Aviso discreto, sobre la pantalla, de que hay una versión nueva; desde él se instala. */
 function UpdateBanner() {
   const update = useApp((s) => s.update);
@@ -506,6 +548,7 @@ function Shell({ children }: { children: ReactNode }) {
           )}
         </header>
         <UpdateBanner />
+        <BackupBanner />
         <div ref={scroller} className="min-h-0 flex-1 overflow-auto px-7 pt-4 pb-14">
           <div className="mx-auto max-w-[1240px]">{children}</div>
         </div>

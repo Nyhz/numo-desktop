@@ -371,6 +371,8 @@ pub(crate) struct BackupStatus {
     cloud_last: Option<String>,
     cloud_count: usize,
     cloud_error: Option<String>,
+    /// La carpeta elegida ya no está donde estaba: movida, renombrada o sin bajar.
+    cloud_missing: bool,
     /// El equipo que usa ahora la carpeta, si no es este: aquí no se sube nada
     /// hasta que el usuario diga que pasa a usar Numo en este.
     cloud_owner: Option<Owner>,
@@ -413,6 +415,7 @@ pub(crate) fn backup_status(db: State<'_, Db>, startup: State<'_, StartupError>,
         cloud_last: cloud.last().cloned(),
         cloud_count: cloud.len(),
         cloud_error: CLOUD_ERROR.lock().map_err(err)?.clone(),
+        cloud_missing: cloud_root(&conn).is_some_and(|r| !r.is_dir()),
         cloud_owner: other_owner(&conn),
     })
 }

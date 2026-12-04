@@ -52,6 +52,8 @@ export type BackupStatus = {
   cloudLast: string | null;
   cloudCount: number;
   cloudError: string | null;
+  /** La carpeta elegida ya no está donde estaba (movida, renombrada o sin bajar): hay que volver a elegirla. */
+  cloudMissing: boolean;
   /**
    * El equipo que usa ahora la carpeta de la nube, si no es este (`since`: desde
    * qué día). Mientras lo haya, este equipo no sube copias: Numo se usa en uno
