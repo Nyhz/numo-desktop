@@ -43,11 +43,8 @@ export function Informes() {
   const d = useDerived();
   const scopeIds = useApp((s) => s.scope);
   const years = useMemo(() => yearsWithActivity(d.state, d.today), [d.state, d.today]);
-  const [year, setYear] = useState(() => {
-    // Por defecto el último ejercicio cerrado, que es el que se declara.
-    const current = +d.today.slice(0, 4);
-    return years.find((y) => y < current) ?? years[0] ?? current;
-  });
+  // Se abre en el año en curso; los anteriores se eligen en el desplegable.
+  const [year, setYear] = useState(() => +d.today.slice(0, 4));
   const [tab, setTab] = useState<Tab>("pat");
   const rep = useMemo(() => buildYearReport(d.ledger, d.state, d.timeline, d.scope, year, d.today), [d, year]);
 

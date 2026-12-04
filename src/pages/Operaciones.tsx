@@ -1,4 +1,4 @@
-import { Download, History, Search, TriangleAlert } from "lucide-react";
+import { Download, History, Search, TriangleAlert, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { txsToCsv } from "../../shared/csv.ts";
 import { isoOf } from "../../shared/dates.ts";
@@ -53,6 +53,7 @@ export function Operaciones() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [hot, setHot] = useState<string | null>(null);
+  const [pick, setPick] = useState<{ key: string; since: string } | null>(null);
   const fresh = useFresh();
   const [reviewed, setReviewed] = useState(interestsReviewed);
   const untaxed = useMemo(() => (reviewed ? [] : interestsWithoutTax(d.state, withholds)), [d.state, reviewed]);
@@ -79,24 +80,30 @@ export function Operaciones() {
       .reverse();
   }, [d.ledger, d.scope, q, filter, since]);
 
-  // Por páginas. Se vuelve a la primera al cambiar de filtro, búsqueda, periodo o cuentas; no al editar una operación.
-  const paged = usePaged(rows, PAGE, `${q}|${filter}|${since}|${d.scope ? [...d.scope].join() : ""}`);
-
   const dots = useMemo<FlowDot[]>(
     () => rows.filter((n) => Math.abs(n.cashEur) >= 0.005).map((n) => ({ key: n.tx.id, date: n.tx.date, amount: n.cashEur, color: COLOR[n.tx.type], label: describe(n), group: TX_LABEL[n.tx.type] })),
     [rows],
   );
+  const layout = useMemo(() => flowLayout(dots, since, d.today), [dots, since, d.today]);
+
+  // Columna del gráfico elegida: la tabla (y lo que se exporta) se queda con sus operaciones.
+  // El gráfico sigue entero. Al cambiar de periodo las columnas son otras y la elección se olvida.
+  const picked = pick && pick.since === since ? (layout.cols.find((c) => c.key === pick.key) ?? null) : null;
+  const shown = useMemo(() => (picked ? rows.filter((n) => n.tx.date >= picked.start && n.tx.date <= picked.end) : rows), [rows, picked?.start, picked?.end]);
+
+  // Por páginas. Se vuelve a la primera al cambiar de filtro, búsqueda, periodo, columna o cuentas; no al editar una operación.
+  const paged = usePaged(shown, PAGE, `${q}|${filter}|${since}|${picked?.key ?? ""}|${d.scope ? [...d.scope].join() : ""}`);
 
   if (d.state.accounts.length === 0) return <Welcome />;
 
   const hotRow = hot ? rows.find((n) => n.tx.id === hot) : null;
   const exportCsv = async () => {
-    const path = await saveText(`numo-operaciones-${d.today}.csv`, txsToCsv(d.state, new Set(rows.map((n) => n.tx.id))));
-    if (path) toast(`${rows.length} operaciones exportadas`);
+    const path = await saveText(`numo-operaciones-${d.today}.csv`, txsToCsv(d.state, new Set(shown.map((n) => n.tx.id))));
+    if (path) toast(`${shown.length} operaciones exportadas`);
   };
   const exportXlsx = async () => {
-    const path = await saveXlsx(`numo-operaciones-${d.today}.xlsx`, [operationsSheet([...rows].reverse(), d.accounts, d.assets)]);
-    if (path) toast(`${rows.length} operaciones exportadas`);
+    const path = await saveXlsx(`numo-operaciones-${d.today}.xlsx`, [operationsSheet([...shown].reverse(), d.accounts, d.assets)]);
+    if (path) toast(`${shown.length} operaciones exportadas`);
   };
 
   const grossUp = async () => {
@@ -135,16 +142,27 @@ export function Operaciones() {
           <input className="min-w-0 flex-1 border-0 bg-transparent text-ink outline-0 placeholder:text-mute" placeholder="Buscar por activo, cuenta o tipo" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
         <span className="text-[12.5px] text-mute">
-          {rows.length} {rows.length === 1 ? "operación" : "operaciones"}
+          {shown.length} {shown.length === 1 ? "operación" : "operaciones"}
         </span>
+        {picked && (
+          <button
+            type="button"
+            onClick={() => setPick(null)}
+            title="Volver a ver todas las operaciones del periodo"
+            className="flex h-7 items-center gap-1.5 rounded-full bg-wash pr-2 pl-3 text-[12.5px] font-medium text-ink transition-colors hover:bg-raised active:scale-[.97]"
+          >
+            Solo {picked.name}
+            <X size={13} className="text-mute" />
+          </button>
+        )}
         <div className="flex-1" />
         <Btn onClick={() => openDialog({ kind: "history", table: "txs", title: "Historial de las operaciones" })} title="Operaciones añadidas, cambiadas y eliminadas; las borradas se pueden recuperar">
           <History size={13} /> Historial
         </Btn>
-        <Btn onClick={exportCsv} disabled={!rows.length} title="Un CSV legible, para una hoja de cálculo">
+        <Btn onClick={exportCsv} disabled={!shown.length} title="Un CSV legible, para una hoja de cálculo">
           <Download size={13} /> CSV
         </Btn>
-        <Btn onClick={exportXlsx} disabled={!rows.length} title="Con todos los importes convertidos a EUR">
+        <Btn onClick={exportXlsx} disabled={!shown.length} title="Con todos los importes convertidos a EUR">
           <Download size={13} /> Excel
         </Btn>
       </div>
@@ -168,8 +186,8 @@ export function Operaciones() {
         </div>
       )}
 
-      <Card title="Flujo de efectivo" note={flowLayout(dots, since, d.today).byType ? "cada tramo junta las operaciones de un tipo; su altura, el importe" : "cada tramo es una operación; su altura, el importe"} aside={<span className="truncate text-ink">{hotRow && <>{describeHead(hotRow)} · <span className="priv">{eurSigned(hotRow.cashEur)}</span></>}</span>}>
-        {dots.length ? <FlowColumns dots={dots} from={since} to={d.today} hot={hot} onHover={setHot} /> : <div className="py-10 text-center text-mute">Ninguna operación mueve efectivo en este periodo.</div>}
+      <Card title="Flujo de efectivo" note={`${layout.byType ? "cada tramo junta las operaciones de un tipo" : "cada tramo es una operación"}; su altura, el importe · pulsa una columna para ver solo sus operaciones`} aside={<span className="truncate text-ink">{hotRow && <>{describeHead(hotRow)} · <span className="priv">{eurSigned(hotRow.cashEur)}</span></>}</span>}>
+        {dots.length ? <FlowColumns dots={dots} from={since} to={d.today} hot={hot} onHover={setHot} picked={picked?.key ?? null} onPick={(key) => setPick(picked?.key === key ? null : { key, since })} /> : <div className="py-10 text-center text-mute">Ninguna operación mueve efectivo en este periodo.</div>}
         <div className="mt-3 flex flex-wrap gap-4 text-[12px] text-ink2">
           {LEGEND.map(([label, color]) => (
             <span key={label} className="flex items-center gap-1.5">
@@ -181,12 +199,12 @@ export function Operaciones() {
         <PeriodPills />
       </Card>
 
-      {rows.length === 0 ? (
+      {shown.length === 0 ? (
         <Empty
           title={d.state.txs.length ? "Ninguna operación coincide" : "Aún no hay operaciones"}
           action={!d.state.txs.length && <Btn variant="cta" onClick={() => openDialog({ kind: "tx" })}>Registrar la primera operación</Btn>}
         >
-          {d.state.txs.length ? "Prueba con otro periodo, otro tipo u otro texto de búsqueda." : "Pulsa N en cualquier momento para registrar una operación."}
+          {picked ? `En ${picked.name} no hay operaciones con este filtro. Pulsa «Solo ${picked.name}» para volver a verlas todas.` : d.state.txs.length ? "Prueba con otro periodo, otro tipo u otro texto de búsqueda." : "Pulsa N en cualquier momento para registrar una operación."}
         </Empty>
       ) : (
         <section ref={paged.anchor} className="card overflow-hidden scroll-mt-4" onMouseLeave={() => setHot(null)}>

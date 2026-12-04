@@ -402,17 +402,29 @@ const FLOW_LANE = 112;
 const FLOW_SLACK = 8;
 const FLOW_MIN = 2;
 
+/** Una columna del flujo: `label` es su pie; `name`, cómo se llama fuera del gráfico; `start` y `end`, sus días (incluidos). */
+type FlowBucket = { key: string; label: string; name: string; start: string; end: string };
+
 /** En qué tramos se agrupa el flujo según lo largo que sea el periodo: meses, trimestres o años. */
-function flowBuckets(from: string, to: string): Array<{ key: string; label: string }> {
+function flowBuckets(from: string, to: string): FlowBucket[] {
   const ym = (iso: string) => +iso.slice(0, 4) * 12 + (+iso.slice(5, 7) - 1);
   const [a, b] = [ym(from), ym(to)];
   const span = b - a + 1;
   const step = span <= 14 ? 1 : span <= 42 ? 3 : 12;
-  const out: Array<{ key: string; label: string }> = [];
+  const out: FlowBucket[] = [];
+  const day = (m: number, d: number) => `${Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   for (let m = Math.floor(a / step) * step; m <= b; m += step) {
     const [y, mo] = [Math.floor(m / 12), m % 12];
     const yy = String(y).slice(2);
-    out.push({ key: String(m), label: step === 1 ? (mo === 0 || out.length === 0 ? `${monthName(mo)} ${yy}` : monthName(mo)) : step === 3 ? `T${mo / 3 + 1} ${yy}` : String(y) });
+    const last = m + step - 1;
+    out.push({
+      key: String(m),
+      label: step === 1 ? (mo === 0 || out.length === 0 ? `${monthName(mo)} ${yy}` : monthName(mo)) : step === 3 ? `T${mo / 3 + 1} ${yy}` : String(y),
+      name: step === 1 ? `${monthName(mo)} ${y}` : step === 3 ? `T${mo / 3 + 1} ${y}` : String(y),
+      start: day(m, 1),
+      // El día 0 del mes siguiente es el último de este.
+      end: day(last, new Date(Date.UTC(Math.floor(last / 12), (last % 12) + 1, 0)).getUTCDate()),
+    });
   }
   return out;
 }
@@ -451,7 +463,24 @@ export function flowLayout(dots: FlowDot[], from: string, to: string) {
   return { cols, max, byType };
 }
 
-export function FlowColumns({ dots, from, to, hot, onHover }: { dots: FlowDot[]; from: string; to: string; hot: string | null; onHover: (key: string | null) => void }) {
+/** `picked`: la columna elegida (su `key`); al pulsar una se avisa con `onPick` y quien la usa decide. */
+export function FlowColumns({
+  dots,
+  from,
+  to,
+  hot,
+  onHover,
+  picked = null,
+  onPick,
+}: {
+  dots: FlowDot[];
+  from: string;
+  to: string;
+  hot: string | null;
+  onHover: (key: string | null) => void;
+  picked?: string | null;
+  onPick?: (key: string) => void;
+}) {
   const hidden = usePrivate();
   const { cols, max, byType } = flowLayout(dots, from, to);
   const whole = (n: number) => eur(n, 0);
@@ -489,7 +518,23 @@ export function FlowColumns({ dots, from, to, hot, onHover }: { dots: FlowDot[];
         const any = c.inTotal > 0 || c.outTotal > 0;
         return (
           // Contenedor: con columnas estrechas (ventana pequeña o un periodo largo) el pie se queda en la cifra.
-          <div key={c.key} className="@container flex min-w-0 flex-1 flex-col items-center">
+          // Se pulsa para quedarse con las operaciones de esa columna; pulsarla otra vez las vuelve a enseñar todas.
+          <div
+            key={c.key}
+            role="button"
+            tabIndex={0}
+            aria-pressed={picked === c.key}
+            aria-label={`Ver solo las operaciones de ${c.name}`}
+            onClick={() => onPick?.(c.key)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              onPick?.(c.key);
+            }}
+            className={`@container flex min-w-0 flex-1 cursor-pointer flex-col items-center rounded-lg outline-offset-2 transition-[opacity,background] duration-150 hover:bg-wash focus-visible:outline-2 focus-visible:outline-acc ${
+              picked === c.key ? "bg-wash" : picked ? "opacity-40 hover:opacity-100" : ""
+            }`}
+          >
             <div className="flex h-[112px] w-full flex-col-reverse items-center gap-px pb-px">
               {stack(c.ins, c.key)}
               <span className="priv pb-[3px] text-[11.5px] font-[550] whitespace-nowrap">{c.inTotal > 0 ? `+${whole(c.inTotal)}` : ""}</span>
@@ -500,7 +545,7 @@ export function FlowColumns({ dots, from, to, hot, onHover }: { dots: FlowDot[];
               <span className="priv pt-[3px] text-[11.5px] font-[550] whitespace-nowrap text-ink2">{c.outTotal > 0 ? `−${whole(c.outTotal)}` : ""}</span>
             </div>
             <div className="mt-1.5 w-full border-t border-line pt-1.5 text-center whitespace-nowrap">
-              <div className="text-[12px] text-ink2">{c.label}</div>
+              <div className={`text-[12px] ${picked === c.key ? "font-semibold text-ink" : "text-ink2"}`}>{c.label}</div>
               <div className="truncate text-[11.5px]" style={{ color: !any ? "var(--mute)" : net >= 0 ? "var(--up)" : "var(--ink2)" }}>
                 {any ? (
                   <>
