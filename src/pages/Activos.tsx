@@ -7,7 +7,7 @@ import { derive, isExample, sync, useApp, useHealth } from "../data/store.ts";
 import { ago, dateBrief, eur, price, units } from "../lib/format.ts";
 import { openDialog } from "../ui/dialogs.ts";
 import { Btn, Dot, Empty, HeaderSlot, IconBtn, Kpi, Kpis, Pills } from "../ui/kit.tsx";
-import { L, THead, TRow, Table } from "./common.tsx";
+import { L, THead, TRow, Table, rowKeys } from "./common.tsx";
 
 type Filter = "all" | "attention";
 
@@ -76,7 +76,7 @@ export function Activos() {
   }, [state.fx, rows, state.accounts, d.today]);
 
   const addButton = (
-    <Btn variant="ink" onClick={() => openDialog({ kind: "asset", stay: true })}>
+    <Btn onClick={() => openDialog({ kind: "asset", stay: true })}>
       <Plus size={14} strokeWidth={2.6} /> Activo
     </Btn>
   );
@@ -250,7 +250,7 @@ export function Activos() {
           </button>
           {showArchived &&
             archived.map(({ asset: a, health: h }) => (
-              <div key={a.id} className="flex cursor-pointer items-center gap-4 border-t border-line px-5 py-2.5 hover:bg-wash" onClick={() => go(`/activo/${a.id}`)}>
+              <div key={a.id} className="rowfocus flex cursor-pointer items-center gap-4 border-t border-line px-5 py-2.5 hover:bg-wash" onClick={() => go(`/activo/${a.id}`)} {...rowKeys(() => go(`/activo/${a.id}`))}>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-ink2">{a.name}</div>
                   <div className="truncate text-[11.5px] text-mute">{[ASSET_KIND_LABEL[a.kind], a.isin ?? a.symbol].filter(Boolean).join(" · ")}</div>

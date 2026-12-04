@@ -196,5 +196,5 @@ export function makeDemo(today: string): AppState {
   const mortgageEvents: MortgageEvent[] = [];
   const valuations = [{ id: "demo-val-1", propertyId: property.id, date: addMonths(bought, 20), value: 262000, note: "Tasación" }];
 
-  return { accounts: [broker, funds, usd, crypto, cushion], assets, txs, prices, fx, splits: {}, goals, properties: [property], mortgages: [mortgage], mortgageEvents, valuations, filings: [], lastSync: null };
+  return { accounts: [broker, funds, usd, crypto, cushion], assets, txs, prices, fx, splits: {}, goals, properties: [property], mortgages: [mortgage], mortgageEvents, valuations, filings: [], closings: [], lastSync: null };
 }

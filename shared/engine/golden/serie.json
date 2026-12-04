@@ -1,0 +1,486 @@
+{
+  "start": "2021-01-04",
+  "days": 1897,
+  "quarters": [
+    {
+      "date": "2021-03-31",
+      "total": 10800.023454157783,
+      "netInvested": 10604,
+      "inflow": 10604,
+      "outflow": 0,
+      "twr": 0.01978967846016544,
+      "byAccount": {
+        "acc-broker": 4800.023454157783,
+        "acc-broker2": 0,
+        "acc-emergency": 6000,
+        "acc-exchange": 0
+      },
+      "byKind": {
+        "cash": 6000,
+        "crypto": 0,
+        "etf": 1720,
+        "fund": 999,
+        "stock": 2081.0234541577825
+      },
+      "cash": {
+        "acc-emergency": 6000
+      }
+    },
+    {
+      "date": "2021-06-30",
+      "total": 12394.974251093909,
+      "netInvested": 11912.36,
+      "inflow": 11926,
+      "outflow": 13.64,
+      "twr": 0.04499887022042093,
+      "byAccount": {
+        "acc-broker": 6394.974251093909,
+        "acc-broker2": 0,
+        "acc-emergency": 6000,
+        "acc-exchange": 0
+      },
+      "byKind": {
+        "cash": 6000,
+        "crypto": 0,
+        "etf": 3167.5,
+        "fund": 1006,
+        "stock": 2221.474251093908
+      },
+      "cash": {
+        "acc-emergency": 6000
+      }
+    },
+    {
+      "date": "2021-09-30",
+      "total": 14478.580231453494,
+      "netInvested": 14017.36,
+      "inflow": 14031,
+      "outflow": 13.64,
+      "twr": 0.04748776853151093,
+      "byAccount": {
+        "acc-broker": 6536.080231453494,
+        "acc-broker2": 0,
+        "acc-emergency": 6000,
+        "acc-exchange": 1942.5
+      },
+      "byKind": {
+        "cash": 6000,
+        "crypto": 1942.5,
+        "etf": 3185,
+        "fund": 1002,
+        "stock": 2349.0802314534935
+      },
+      "cash": {
+        "acc-emergency": 6000
+      }
+    },
+    {
+      "date": "2021-12-31",
+      "total": 15286.797584319265,
+      "netInvested": 13678.36,
+      "inflow": 14640,
+      "outflow": 961.64,
+      "twr": 0.12691171672453438,
+      "byAccount": {
+        "acc-broker": 6837.357584319265,
+        "acc-broker2": 0,
+        "acc-emergency": 6019.44,
+        "acc-exchange": 2430
+      },
+      "byKind": {
+        "cash": 6019.44,
+        "crypto": 2430,
+        "etf": 2425,
+        "fund": 997.0000000000001,
+        "stock": 3415.3575843192652
+      },
+      "cash": {
+        "acc-emergency": 6019.44
+      }
+    },
+    {
+      "date": "2022-03-31",
+      "total": 17638.284473470856,
+      "netInvested": 16580.36,
+      "inflow": 17542,
+      "outflow": 961.64,
+      "twr": 0.08770780196596406,
+      "byAccount": {
+        "acc-broker": 7898.844473470858,
+        "acc-broker2": 0,
+        "acc-emergency": 7519.44,
+        "acc-exchange": 2220
+      },
+      "byKind": {
+        "cash": 7519.44,
+        "crypto": 2220,
+        "etf": 3290,
+        "fund": 1432.5,
+        "stock": 3176.3444734708582
+      },
+      "cash": {
+        "acc-emergency": 7519.44
+      }
+    },
+    {
+      "date": "2022-06-30",
+      "total": 15023.481831135072,
+      "netInvested": 16302.510000000002,
+      "inflow": 17542,
+      "outflow": 1239.49,
+      "twr": -0.05726566222252394,
+      "byAccount": {
+        "acc-broker": 6994.041831135073,
+        "acc-broker2": 0,
+        "acc-emergency": 7519.44,
+        "acc-exchange": 510
+      },
+      "byKind": {
+        "cash": 7519.44,
+        "crypto": 510,
+        "etf": 2940,
+        "fund": 1357.5,
+        "stock": 2696.5418311350727
+      },
+      "cash": {
+        "acc-emergency": 7519.44
+      }
+    },
+    {
+      "date": "2022-09-30",
+      "total": 14909.153787443578,
+      "netInvested": 16186.550000000003,
+      "inflow": 18226.04,
+      "outflow": 2039.49,
+      "twr": -0.055973933013822585,
+      "byAccount": {
+        "acc-broker": 7339.7137874435775,
+        "acc-broker2": 0,
+        "acc-emergency": 6719.44,
+        "acc-exchange": 850
+      },
+      "byKind": {
+        "cash": 6719.44,
+        "crypto": 850,
+        "etf": 2870,
+        "fund": 1312.5,
+        "stock": 3157.213787443578
+      },
+      "cash": {
+        "acc-emergency": 6719.44
+      }
+    },
+    {
+      "date": "2022-12-31",
+      "total": 14565.53063378961,
+      "netInvested": 16287.550000000003,
+      "inflow": 18804.04,
+      "outflow": 2516.49,
+      "twr": -0.08321449050605978,
+      "byAccount": {
+        "acc-broker": 7109.6406337896115,
+        "acc-broker2": 0,
+        "acc-emergency": 6755.889999999999,
+        "acc-exchange": 700
+      },
+      "byKind": {
+        "cash": 6755.889999999999,
+        "crypto": 700,
+        "etf": 2905,
+        "fund": 1317,
+        "stock": 2887.640633789612
+      },
+      "cash": {
+        "acc-emergency": 6755.889999999999
+      }
+    },
+    {
+      "date": "2023-03-31",
+      "total": 15724.602643678161,
+      "netInvested": 16502.550000000003,
+      "inflow": 19019.04,
+      "outflow": 2516.49,
+      "twr": -0.024656948829849146,
+      "byAccount": {
+        "acc-broker": 7918.712643678161,
+        "acc-broker2": 0,
+        "acc-emergency": 6755.889999999999,
+        "acc-exchange": 1050
+      },
+      "byKind": {
+        "cash": 6755.889999999999,
+        "crypto": 1050,
+        "etf": 3062.5,
+        "fund": 1569,
+        "stock": 3287.212643678161
+      },
+      "cash": {
+        "acc-emergency": 6755.889999999999
+      }
+    },
+    {
+      "date": "2023-06-30",
+      "total": 16532.636134732194,
+      "netInvested": 16475.360000000004,
+      "inflow": 19031.04,
+      "outflow": 2555.68,
+      "twr": 0.02720004130592457,
+      "byAccount": {
+        "acc-broker": 6357.996134732193,
+        "acc-broker2": 2312.5,
+        "acc-emergency": 6755.889999999999,
+        "acc-exchange": 1106.25
+      },
+      "byKind": {
+        "cash": 6755.889999999999,
+        "crypto": 1106.25,
+        "etf": 3237.5,
+        "fund": 1621,
+        "stock": 3811.9961347321923
+      },
+      "cash": {
+        "acc-emergency": 6755.889999999999
+      }
+    },
+    {
+      "date": "2023-09-30",
+      "total": 15571.967685482348,
+      "netInvested": 15628.360000000004,
+      "inflow": 19031.04,
+      "outflow": 3402.68,
+      "twr": 0.01970902769826144,
+      "byAccount": {
+        "acc-broker": 5541.077685482349,
+        "acc-broker2": 2287.5,
+        "acc-emergency": 6755.889999999999,
+        "acc-exchange": 987.5
+      },
+      "byKind": {
+        "cash": 6755.889999999999,
+        "crypto": 987.5,
+        "etf": 3202.5,
+        "fund": 1605.5,
+        "stock": 3020.577685482349
+      },
+      "cash": {
+        "acc-emergency": 6755.889999999999
+      }
+    },
+    {
+      "date": "2023-12-31",
+      "total": 16474.15968325792,
+      "netInvested": 15628.360000000004,
+      "inflow": 19031.04,
+      "outflow": 3402.68,
+      "twr": 0.0787878379957272,
+      "byAccount": {
+        "acc-broker": 5896.069683257919,
+        "acc-broker2": 2437.5,
+        "acc-emergency": 6853.089999999999,
+        "acc-exchange": 1287.5
+      },
+      "byKind": {
+        "cash": 6853.089999999999,
+        "crypto": 1287.5,
+        "etf": 3412.5,
+        "fund": 1708.4,
+        "stock": 3212.6696832579187
+      },
+      "cash": {
+        "acc-emergency": 6853.089999999999
+      }
+    },
+    {
+      "date": "2024-03-31",
+      "total": 19165.026869854777,
+      "netInvested": 16628.360000000004,
+      "inflow": 20031.04,
+      "outflow": 3402.68,
+      "twr": 0.18791692496610057,
+      "byAccount": {
+        "acc-broker": 6524.436869854778,
+        "acc-broker2": 2675,
+        "acc-emergency": 7853.089999999999,
+        "acc-exchange": 2112.5
+      },
+      "byKind": {
+        "cash": 7853.089999999999,
+        "crypto": 2112.5,
+        "etf": 3745,
+        "fund": 1846.9999999999998,
+        "stock": 3607.436869854778
+      },
+      "cash": {
+        "acc-emergency": 7853.089999999999
+      }
+    },
+    {
+      "date": "2024-06-30",
+      "total": 17405.897426436244,
+      "netInvested": 14412.060000000005,
+      "inflow": 20031.04,
+      "outflow": 5618.9800000000005,
+      "twr": 0.2181852927055674,
+      "byAccount": {
+        "acc-broker": 6995.307426436245,
+        "acc-broker2": 557.5,
+        "acc-emergency": 7853.089999999999,
+        "acc-exchange": 2000
+      },
+      "byKind": {
+        "cash": 7853.089999999999,
+        "crypto": 2000,
+        "etf": 1672.5,
+        "fund": 1910.2,
+        "stock": 3970.1074264362446
+      },
+      "cash": {
+        "acc-emergency": 7853.089999999999
+      }
+    },
+    {
+      "date": "2024-09-30",
+      "total": 14600.720564487317,
+      "netInvested": 11982.330000000005,
+      "inflow": 20031.04,
+      "outflow": 8048.710000000001,
+      "twr": 0.19330076374161598,
+      "byAccount": {
+        "acc-broker": 4721.380564487317,
+        "acc-broker2": 570,
+        "acc-emergency": 7853.089999999999,
+        "acc-exchange": 1456.25
+      },
+      "byKind": {
+        "cash": 7853.089999999999,
+        "crypto": 1456.25,
+        "etf": 1710,
+        "fund": 1955.8000000000002,
+        "stock": 1625.580564487317
+      },
+      "cash": {
+        "acc-emergency": 7853.089999999999
+      }
+    },
+    {
+      "date": "2024-12-31",
+      "total": 14320.49857637886,
+      "netInvested": 10686.330000000005,
+      "inflow": 20031.04,
+      "outflow": 9344.710000000001,
+      "twr": 0.2843288540045872,
+      "byAccount": {
+        "acc-broker": 3733.4085763788626,
+        "acc-broker2": 600,
+        "acc-emergency": 7974.589999999999,
+        "acc-exchange": 2012.5
+      },
+      "byKind": {
+        "cash": 7974.589999999999,
+        "crypto": 2012.5,
+        "etf": 1800,
+        "fund": 685.3,
+        "stock": 1848.1085763788624
+      },
+      "cash": {
+        "acc-emergency": 7974.589999999999
+      }
+    },
+    {
+      "date": "2025-03-31",
+      "total": 15378.630892279241,
+      "netInvested": 13227.330000000005,
+      "inflow": 22572.04,
+      "outflow": 9344.710000000001,
+      "twr": 0.1672666175030444,
+      "byAccount": {
+        "acc-broker": 4891.790892279242,
+        "acc-broker2": 1456,
+        "acc-emergency": 7974.589999999999,
+        "acc-exchange": 1056.25
+      },
+      "byKind": {
+        "cash": 7974.589999999999,
+        "crypto": 1056.25,
+        "etf": 2576,
+        "fund": 659.9000000000001,
+        "stock": 3111.890892279242
+      },
+      "cash": {
+        "acc-emergency": 7974.589999999999
+      }
+    },
+    {
+      "date": "2025-06-30",
+      "total": 14105.230102389078,
+      "netInvested": 11663.010000000006,
+      "inflow": 22572.04,
+      "outflow": 10909.03,
+      "twr": 0.1933558454937434,
+      "byAccount": {
+        "acc-broker": 3891.8901023890785,
+        "acc-broker2": 920,
+        "acc-emergency": 7974.589999999999,
+        "acc-exchange": 1318.75
+      },
+      "byKind": {
+        "cash": 7974.589999999999,
+        "crypto": 1318.75,
+        "etf": 2070,
+        "fund": 676.5999999999999,
+        "stock": 2065.2901023890786
+      },
+      "cash": {
+        "acc-emergency": 7974.589999999999
+      }
+    },
+    {
+      "date": "2025-09-30",
+      "total": 13594.878361298015,
+      "netInvested": 9767.010000000006,
+      "inflow": 22572.04,
+      "outflow": 12805.03,
+      "twr": 0.3127257121741962,
+      "byAccount": {
+        "acc-broker": 4191.038361298016,
+        "acc-broker2": 988,
+        "acc-emergency": 7974.589999999999,
+        "acc-exchange": 441.25
+      },
+      "byKind": {
+        "cash": 7974.589999999999,
+        "crypto": 441.25,
+        "etf": 2223,
+        "fund": 705.4,
+        "stock": 2250.6383612980153
+      },
+      "cash": {
+        "acc-emergency": 7974.589999999999
+      }
+    },
+    {
+      "date": "2025-12-31",
+      "total": 13241.219413775423,
+      "netInvested": 9267.010000000006,
+      "inflow": 22572.04,
+      "outflow": 13305.03,
+      "twr": 0.32680228069508255,
+      "byAccount": {
+        "acc-broker": 4340.129413775423,
+        "acc-broker2": 1028,
+        "acc-emergency": 7555.589999999999,
+        "acc-exchange": 317.5
+      },
+      "byKind": {
+        "cash": 7555.589999999999,
+        "crypto": 317.5,
+        "etf": 2313,
+        "fund": 722.2,
+        "stock": 2332.929413775423
+      },
+      "cash": {
+        "acc-emergency": 7555.589999999999
+      }
+    }
+  ]
+}

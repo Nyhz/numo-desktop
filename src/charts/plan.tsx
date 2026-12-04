@@ -1,11 +1,10 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import type { Allocation, Plan, PlanBucket } from "../../shared/engine/plan.ts";
 import type { Goal } from "../../shared/types.ts";
 import { eur, pctOf } from "../lib/format.ts";
-import { barScale, deviationCurve, offAfter, scaleTicks } from "./plan-math.ts";
+import { barScale, scaleTicks } from "./plan-math.ts";
 
-// Visualizaciones de la pantalla Plan: una barra por bloque sobre una escala
-// común, la curva de cuánto corrige cada euro y el reparto de la aportación.
+// Visualización de la pantalla Plan: una barra por bloque sobre una escala común.
 // HTML/CSS con medidas en porcentajes; las cifras llegan del motor (`shared/engine/plan.ts`).
 
 const pp = (v: number) => pctOf(v);
@@ -245,139 +244,5 @@ function StepBtn({ label, disabled, onClick, children }: { label: string; disabl
     >
       {children}
     </button>
-  );
-}
-
-// ── Cuánto corrige cada euro ───────────────────────────────────────────────
-
-/**
- * La desviación en función del importe aportado. Se pulsa o se arrastra para
- * elegir el importe (y con las flechas, si tiene el foco).
- */
-export function PlanCurve({ plan, amount, max, onPick }: { plan: Plan; amount: number; max: number; onPick: (amountEur: number) => void }) {
-  // Mientras se arrastra, la escala no cambia aunque el importe baje de un tramo «redondo».
-  const [held, setHeld] = useState<number | null>(null);
-  const span = held ?? max;
-  const points = useMemo(() => deviationCurve(plan, span), [plan, span]);
-  const off0 = plan.offPct;
-  const off1 = useMemo(() => offAfter(plan, amount), [plan, amount]);
-  // Con todo a un solo bloque la curva puede acabar por encima de donde empieza: el eje cubre su máximo.
-  const top = Math.max(off0, off1, ...points.map((p) => p.offPct), 0.5) * 1.12;
-  const line = points.map((p, i) => `${i ? "L" : "M"}${((p.amountEur / span) * 1000).toFixed(1)} ${(110 - (p.offPct / top) * 110).toFixed(1)}`).join("");
-  const frac = span > 0 ? Math.min(1, Math.max(0, amount / span)) : 0;
-  const step = span / 100;
-
-  const pick = (e: PointerEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-    onPick((Math.round(f * 100) * span) / 100);
-  };
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const next = e.key === "ArrowRight" || e.key === "ArrowUp" ? amount + step : e.key === "ArrowLeft" || e.key === "ArrowDown" ? amount - step : e.key === "Home" ? 0 : e.key === "End" ? span : null;
-    if (next == null) return;
-    e.preventDefault();
-    onPick(Math.max(0, Math.min(span, Math.round(next / step) * step)));
-  };
-
-  return (
-    <>
-      <div
-        role="slider"
-        tabIndex={0}
-        aria-label="Importe de la aportación"
-        aria-valuemin={0}
-        aria-valuemax={span}
-        aria-valuenow={Math.min(amount, span)}
-        aria-valuetext={`${eur(amount, 0)}: la desviación quedaría en ${pp(off1)}`}
-        onKeyDown={onKey}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          setHeld(span);
-          pick(e);
-        }}
-        onPointerMove={(e) => held != null && pick(e)}
-        onPointerUp={() => setHeld(null)}
-        onPointerCancel={() => setHeld(null)}
-        className="relative mt-1 h-[150px] cursor-ew-resize touch-none rounded-[4px] select-none"
-      >
-        <svg viewBox="0 0 1000 110" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
-          <path d={`${line}L1000 110L0 110Z`} fill="var(--up)" opacity={0.13} />
-          <path d={line} fill="none" stroke="var(--up)" strokeWidth={1.8} vectorEffect="non-scaling-stroke" />
-        </svg>
-        <div className="absolute inset-x-0 bottom-0 border-t border-line2" />
-        <span className="pointer-events-none absolute -top-1 right-0 text-[11px] text-mute">desviación de partida {pp(off0)}</span>
-        <div className="pointer-events-none absolute inset-y-0 border-l border-ink2" style={{ left: pos(frac * 100) }}>
-          <span className="absolute -left-1.5 -mt-1.5 size-[11px] rounded-full bg-up shadow-[0_0_0_3px_var(--card)]" style={{ top: pos((1 - off1 / top) * 100) }} />
-          <span className={`absolute -mt-[26px] text-[12px] font-semibold whitespace-nowrap ${frac > 0.85 ? "right-2.5" : "left-2.5"}`} style={{ top: pos((1 - off1 / top) * 100) }}>
-            {pp(off1)}
-          </span>
-        </div>
-      </div>
-      <div className="mt-1.5 flex justify-between text-[11px] text-mute">
-        {/* La escala sale de lo que falta en cada bloque: deja deducir el tamaño de la cartera. */}
-        {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-          <span key={f} className="priv">
-            {eur(span * f, 0)}
-          </span>
-        ))}
-      </div>
-    </>
-  );
-}
-
-// ── Dónde poner la aportación ──────────────────────────────────────────────
-
-/** Barra de 40 px repartida entre los bloques que reciben y, por bloque, importe y peso antes → después. */
-export function PlanSplit({ alloc, amount }: { alloc: Allocation[]; amount: number }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [tip, setTip] = useState<{ at: TipAt; goal: string } | null>(null);
-  const recv = alloc.filter((a) => a.amountEur > 0).sort((a, b) => b.amountEur - a.amountEur);
-  // Céntimos solo si el reparto los tiene: con ellos, las partes suman exactamente la aportación.
-  const digits = recv.some((a) => Math.abs(a.amountEur - Math.round(a.amountEur)) > 0.004) ? 2 : 0;
-  return (
-    <>
-      <div ref={box} className="relative flex h-10 gap-[3px]" onMouseLeave={() => setTip(null)}>
-        {recv.map((a) => (
-          <div
-            key={a.goal.id}
-            onMouseMove={(e) => {
-              const at = tipAt(e, box);
-              if (at) setTip({ at, goal: a.goal.id });
-            }}
-            className="flex min-w-[3px] items-center overflow-hidden rounded-[7px] px-2.5 text-[12.5px] font-semibold whitespace-nowrap transition-[flex] duration-300"
-            style={{ flex: `${a.amountEur} 1 0`, background: "color-mix(in oklab, var(--up) 62%, var(--card))" }}
-          >
-            <span style={{ opacity: a.amountEur / amount > 0.14 ? 1 : 0 }}>{a.goal.name}</span>
-          </div>
-        ))}
-        {(() => {
-          const a = tip && recv.find((r) => r.goal.id === tip.goal);
-          return (
-            a && (
-              <Tip
-                at={tip.at}
-                title={a.goal.name}
-                rows={[
-                  ["Aportar", <span className="priv text-up">+{eur(a.amountEur, digits)}</span>],
-                  ["Peso", `${pp(a.weightBeforePct)} → ${pp(a.weightAfterPct)}`],
-                  ["Objetivo", target(a.targetPct)],
-                ]}
-              />
-            )
-          );
-        })()}
-      </div>
-      <div className="mt-3">
-        {recv.map((a) => (
-          <div key={a.goal.id} className="grid items-center gap-3 border-t border-line py-2 text-[12.5px]" style={{ gridTemplateColumns: "minmax(0,1fr) 96px 170px" }}>
-            <span className="truncate font-[550]">{a.goal.name}</span>
-            <span className="priv text-right font-semibold text-up">+{eur(a.amountEur, digits)}</span>
-            <span className="text-right whitespace-nowrap text-ink2">
-              {pp(a.weightBeforePct)} → <span className="font-semibold text-ink">{pp(a.weightAfterPct)}</span> <span className="text-mute">de {target(a.targetPct)}</span>
-            </span>
-          </div>
-        ))}
-      </div>
-    </>
   );
 }

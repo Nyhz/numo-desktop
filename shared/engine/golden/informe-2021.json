@@ -1,0 +1,128 @@
+{
+  "year": 2021,
+  "asOf": "2021-12-31",
+  "gains": [
+    {
+      "sellTxId": "world-sell-1",
+      "assetId": "as-world",
+      "accountId": "acc-broker",
+      "qty": 10,
+      "acqDate": "2021-01-11",
+      "acqValueEur": 801,
+      "sellDate": "2021-11-15",
+      "saleValueEur": 948,
+      "gainEur": 147,
+      "review": false
+    }
+  ],
+  "income": [
+    {
+      "txId": "tech-div-2021",
+      "date": "2021-06-15",
+      "type": "dividend",
+      "accountId": "acc-broker",
+      "assetId": "as-tech",
+      "country": "US",
+      "currency": "USD",
+      "grossNative": 24,
+      "fxRate": 1.21,
+      "grossEur": 19.83,
+      "taxSourceEur": 2.98,
+      "taxHomeEur": 3.21,
+      "feeEur": 0,
+      "netEur": 13.64
+    },
+    {
+      "txId": "cash-int-2021",
+      "date": "2021-12-31",
+      "type": "interest",
+      "accountId": "acc-emergency",
+      "assetId": null,
+      "country": "",
+      "currency": "EUR",
+      "grossNative": 24,
+      "fxRate": 1,
+      "grossEur": 24,
+      "taxSourceEur": 0,
+      "taxHomeEur": 4.56,
+      "feeEur": 0,
+      "netEur": 19.44
+    }
+  ],
+  "holdings": [
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-tech",
+      "country": "US",
+      "qty": 40,
+      "price": 80,
+      "currency": "USD",
+      "fxRate": 1.1326,
+      "valueEur": 2825.36
+    },
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-world",
+      "country": "IE",
+      "qty": 25,
+      "price": 97,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 2425
+    },
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-fund-bonds",
+      "country": "ES",
+      "qty": 100,
+      "price": 9.97,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 997
+    },
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-bank",
+      "country": "ES",
+      "qty": 200,
+      "price": 2.95,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 590
+    },
+    {
+      "accountId": "acc-exchange",
+      "assetId": "as-ether",
+      "country": "",
+      "qty": 0.75,
+      "price": 3240,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 2430
+    }
+  ],
+  "cash": [
+    {
+      "accountId": "acc-emergency",
+      "balance": 6019.44,
+      "balanceEur": 6019.44,
+      "avgQ4Eur": 6000.21
+    }
+  ],
+  "totals": {
+    "gainsEur": 147,
+    "lossesEur": 0,
+    "netGainEur": 147,
+    "saleValueEur": 948,
+    "acqValueEur": 801,
+    "dividendsGrossEur": 19.83,
+    "interestGrossEur": 24,
+    "taxSourceEur": 2.98,
+    "taxHomeEur": 7.77,
+    "incomeNetEur": 33.08,
+    "feesEur": 6,
+    "tradeFeesEur": 16,
+    "holdingsEur": 9267.36,
+    "cashEur": 6019.44
+  }
+}

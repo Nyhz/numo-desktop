@@ -1,6 +1,6 @@
 import { todayIso } from "../../shared/dates.ts";
 import type { AppState } from "../../shared/types.ts";
-import type { Backend } from "./backend.ts";
+import type { Backend, Change } from "./backend.ts";
 import { makeDemo } from "./demo.ts";
 
 /**
@@ -8,11 +8,19 @@ import { makeDemo } from "./demo.ts";
  * Solo existe para diseñar y revisar pantallas: enseña la cartera de ejemplo,
  * no guarda nada y no tiene acceso a datos de mercado.
  */
+/** Historial de mentira para revisar su pantalla: `window.__NUMO_CHANGES__`, si la prueba lo inyecta. */
+const fakeChanges = (): Change[] => (window as unknown as { __NUMO_CHANGES__?: Change[] }).__NUMO_CHANGES__ ?? [];
+
 export const browserBackend: Backend = {
   native: false,
   // Las pruebas automáticas pueden inyectar un estado concreto antes de cargar la página.
   load: async () => ({ state: (window as unknown as { __NUMO_STATE__?: AppState }).__NUMO_STATE__ ?? makeDemo(todayIso()), meta: {} }),
   apply: async () => {},
+  changes: async ({ table, id, before, limit = 200 }) =>
+    fakeChanges()
+      .filter((c) => (!table || c.table === table) && (!id || c.id === id) && (before == null || c.seq < before))
+      .sort((a, b) => b.seq - a.seq)
+      .slice(0, limit),
   httpGet: async () => {
     throw new Error("La vista previa del navegador no tiene acceso a datos de mercado");
   },
@@ -27,12 +35,15 @@ export const browserBackend: Backend = {
   },
   exportBackup: async () => null,
   info: async () => ({ version: "vista previa", dbPath: "(sin base de datos)", smoke: false }),
-  // La vista previa no sincroniza: no tiene base de datos ni acceso a carpetas.
-  stamps: async () => [],
-  syncPick: async () => null,
-  syncRead: async () => [],
-  syncWrite: async () => {},
-  backupNow: async () => {},
+  // La vista previa no tiene base de datos ni acceso a carpetas.
+  cloudPick: async () => null,
+  cloudClaim: async () => {},
+  // `?equipo=Nombre` simula que la carpeta de la nube la usa otro equipo.
+  backupStatus: async () => {
+    const other = new URLSearchParams(location.search).get("equipo");
+    return { localLast: null, localCount: 0, localError: null, cloudDir: other ? "/nube/numo-app/copias" : null, cloudLast: other ? todayIso() : null, cloudCount: other ? 3 : 0, cloudError: null, cloudOwner: other ? { id: "otro", name: other, since: "2026-11-02" } : null };
+  },
+  archiveReport: async () => null,
   startupError: async () => null,
   backups: async () => [],
   backupPick: async () => null,

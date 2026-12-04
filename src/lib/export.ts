@@ -19,7 +19,7 @@ export const saveCsv = (name: string, rows: Cell[][]): Promise<string | null> =>
 
 export const saveText = (name: string, text: string): Promise<string | null> => backend.saveFile(name, `﻿${text}`);
 
-export async function saveXlsx(name: string, sheets: Sheet[]): Promise<string | null> {
+async function xlsxBytes(sheets: Sheet[]): Promise<Uint8Array> {
   const data = sheets.map((s) => ({
     sheet: s.name.slice(0, 31),
     columns: (s.widths ?? s.rows[0]?.map(() => 16) ?? []).map((width) => ({ width })),
@@ -39,8 +39,13 @@ export async function saveXlsx(name: string, sheets: Sheet[]): Promise<string | 
   }));
   // La librería tipa las hojas de forma más estricta que la unión que construimos aquí.
   const blob = await writeExcelFile(data as unknown as Parameters<typeof writeExcelFile>[0]).toBlob();
-  return backend.saveFile(name, new Uint8Array(await blob.arrayBuffer()));
+  return new Uint8Array(await blob.arrayBuffer());
 }
+
+export const saveXlsx = async (name: string, sheets: Sheet[]): Promise<string | null> => backend.saveFile(name, await xlsxBytes(sheets));
+
+/** Deja el Excel en la carpeta de Numo en la nube (`ejercicios/`), sin preguntar dónde. Null si este equipo no tiene carpeta. */
+export const archiveXlsx = async (name: string, sheets: Sheet[]): Promise<string | null> => backend.archiveReport(name, await xlsxBytes(sheets));
 
 /** Las posiciones de hoy, una fila por activo, con su total. */
 export function positionsSheet(positions: Position[], accounts: Map<string, Account>): Sheet {

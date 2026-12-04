@@ -7,6 +7,7 @@ import { homeModel, type HomeYear } from "../charts/inmuebles-model.ts";
 import { derive, removeMortgageEvent, removeValuation, useApp, type Result } from "../data/store.ts";
 import { dateShort, eur, num, pct } from "../lib/format.ts";
 import { openDialog } from "../ui/dialogs.ts";
+import { rowKeys } from "./common.tsx";
 import { BigMoney, Btn, Card, Empty, HeaderSlot, IconBtn, Kpi, Kpis, Pills, Priv, Swatch, toast } from "../ui/kit.tsx";
 
 const EVENT_LABEL: Record<MortgageEvent["type"], string> = {
@@ -350,7 +351,7 @@ export function Inmuebles() {
               <span>Del inmueble</span>
             </div>
             {views.map((v) => (
-              <div key={v.property.id} className={`trow cursor-pointer hover:bg-wash ${v.property.id === current.property.id ? "linked" : ""}`} style={ALL_COLS} role="row" onClick={() => setPicked(v.property.id)}>
+              <div key={v.property.id} className={`trow cursor-pointer hover:bg-wash ${v.property.id === current.property.id ? "linked" : ""}`} style={ALL_COLS} role="row" onClick={() => setPicked(v.property.id)} {...rowKeys(() => setPicked(v.property.id))}>
                 <span className="truncate text-left font-[550]">{v.property.name}</span>
                 <span className="priv">{eur(v.value, 0)}</span>
                 <span className="priv text-ink2">{v.loan ? eur(v.loan.outstanding, 0) : "—"}</span>

@@ -14,6 +14,7 @@ const state = (withLoan: boolean): AppState =>
     fx: {},
     splits: {},
     filings: [],
+    closings: [],
     goals: [],
     properties: [property],
     mortgages: withLoan ? [mortgage] : [],

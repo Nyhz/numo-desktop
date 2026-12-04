@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { grossFromNet, lossCarryover } from "./reports.ts";
+import { withholdingRate } from "./tax.ts";
 
 describe("compensación de pérdidas entre ejercicios", () => {
   const of = (rows: Array<[year: number, netGainEur: number, incomeEur?: number]>) => lossCarryover(rows.map(([year, netGainEur, incomeEur = 0]) => ({ year, netGainEur, incomeEur })));
@@ -34,7 +35,7 @@ describe("compensación de pérdidas entre ejercicios", () => {
 describe("bruto a partir del neto ingresado", () => {
   it("encuentra el bruto que, retenido al 19 %, deja ese neto", () => {
     for (const net of [0.81, 1, 12.34, 74.86, 81, 123.45, 999.99]) {
-      const { gross, tax } = grossFromNet(net);
+      const { gross, tax } = grossFromNet(net, 0.19);
       expect(tax).toBeCloseTo(Math.round(gross * 19) / 100, 10);
       expect(Math.round((gross - tax) * 100) / 100).toBe(net);
     }
@@ -42,5 +43,17 @@ describe("bruto a partir del neto ingresado", () => {
 
   it("sin retención el bruto es el neto", () => {
     expect(grossFromNet(50, 0)).toEqual({ gross: 50, tax: 0 });
+  });
+
+  it("la retención es la de la fecha del cobro, no la de hoy", () => {
+    expect(withholdingRate("2026-12-04")).toBe(0.19);
+    expect(withholdingRate("2016-01-01")).toBe(0.19);
+    expect(withholdingRate("2015-12-31")).toBe(0.195);
+    expect(withholdingRate("2015-07-11")).toBe(0.2);
+    expect(withholdingRate("2014-06-30")).toBe(0.21);
+    expect(withholdingRate("2011-03-01")).toBe(0.19);
+    expect(withholdingRate("2008-03-01")).toBe(0.18);
+    // Un interés de 2014 que dejó 79 € venía de 100 brutos al 21 %.
+    expect(grossFromNet(79, withholdingRate("2014-06-30"))).toEqual({ gross: 100, tax: 21 });
   });
 });

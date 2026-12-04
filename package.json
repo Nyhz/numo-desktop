@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:native": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:ui": "node tools/pantallas.mjs",
     "tauri": "tauri",
     "publicar": "node tools/publicar.mjs"
   },

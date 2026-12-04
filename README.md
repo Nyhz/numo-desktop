@@ -32,7 +32,7 @@ Numo lleva la cuenta de lo que tienes y de cómo te va, con los datos guardados 
 - **Tu vivienda y su hipoteca.** Cuánto es ya tuyo, cuánto llevas pagado y en qué, y el cuadro año a año con revisiones del tipo.
 - **Los papeles de Hacienda.** Ventas emparejadas por FIFO, dividendos e intereses con sus retenciones, posiciones a cierre de ejercicio y pérdidas pendientes de compensar; todo exportable a Excel y CSV. Y si tienes que presentar los modelos 720 y 721 (bienes y criptomonedas en el extranjero), te avisa.
 - **Modo privado.** Un clic (o la tecla `P`) emborrona importes y unidades para enseñar la app sin enseñar cuánto hay.
-- **En varios equipos.** Mac y Windows se sincronizan a través de una carpeta de tu nube, sin servidor de por medio y, si quieres, cifrada con tu contraseña.
+- **A salvo fuera de tu ordenador.** Una copia siempre al día en una carpeta de tu nube, sin servidor de por medio: si cambias de equipo o lo pierdes, con ella basta para seguir en otro.
 - **Se actualiza sola.** Avisa cuando hay una versión nueva y la instala con un botón.
 
 La app está en español y pensada para un inversor particular con residencia fiscal en España. La moneda de referencia es el euro.
@@ -93,31 +93,32 @@ Una idea manda sobre todo lo demás: **solo se guarda lo que tú registras** (cu
 - **Splits**: las operaciones se registran tal como se ejecutaron; las unidades se ajustan solas.
 - **Rentabilidad**: TWR (ponderada por tiempo) para el porcentaje y TIR anualizada (ponderada por dinero).
 - **Precios**: cada activo tiene una fuente, todas gratuitas y sin cupo diario. Los cotizados se piden a su propia bolsa: Deutsche Börse (Xetra, por ISIN), BME (Madrid, por ISIN) y Nasdaq (EE. UU., por ticker); los fondos, a fundinfo (por ISIN); las criptomonedas, a Binance; el plan o la cartera de Indexa Capital, a su API con tu token de solo lectura. Si la fuente de un activo falla, o responde pero va con retraso (ya hay sesiones cerradas después de su último precio), se usa un respaldo (Yahoo Finance para cotizados, Financial Times para fondos) y queda anotado. También se puede elegir Yahoo, Financial Times o precio manual. Se actualizan al abrir la app (si han pasado más de 6 horas) para todos los activos dados de alta, con o sin posición. Al añadir un activo se comprueba que su fuente da precio; cada fallo queda anotado por activo y se ve en Activos. Cambiar un activo de fuente conserva su histórico.
-- **Token de Indexa**: se pone en Ajustes → Conexiones. Se guarda en la base de datos local. Va dentro de las copias de seguridad.
+- **Token de Indexa**: se pone en Ajustes → Conexiones. Se guarda en la base de datos local. Va dentro de las copias automáticas (también las de la carpeta de la nube), no en la que se guarda a mano.
+- **Cierre de ejercicio**: cuando ya has presentado la declaración de un año, Informes → «Cerrar ejercicio» guarda sus cifras y el informe en Excel. Desde entonces, cambiar una operación de ese año pide confirmación, y si las cifras dejan de coincidir con las del cierre (por una edición o por una versión nueva de la app), Numo lo avisa y enseña la diferencia.
+- **Retenciones**: se aplica el tipo que regía en la fecha de cada cobro (19 % desde 2016).
 - **Fondo de emergencia**: una cuenta de ese tipo cuenta para el patrimonio, pero queda fuera de la cartera y de su rentabilidad, porque es dinero que no se invierte. Posiciones enseña su saldo, los intereses del último año y lo que renta de verdad: intereses brutos entre saldo medio, anualizado, comparable con la TAE del banco. En Informes sí entra, porque sus intereses tributan. Al apuntar un interés se escribe lo que llega a la cuenta, como lo ingresa el banco; Numo deduce el bruto y la retención del 19 % (o ninguna, si esa cuenta no retiene) y guarda las dos cosas.
 - **Plan**: la aportación va entera al bloque más retrasado (al que hoy le faltan más euros), en una sola operación para ahorrar comisiones, aunque lo deje por encima de su objetivo. Nunca propone vender.
 - **Hipoteca**: amortización francesa; el cuadro se deriva de las condiciones y de los eventos (revisión del tipo, cuota real).
 - **Modelos 720 y 721**: cuenta lo que hay en entidades de fuera de España según el país de cada cuenta (no el del ISIN), por bloques: cuentas y valores y fondos (720) y criptomonedas (721). Avisa la primera vez que un bloque supera 50.000 € a 31 de diciembre (en las cuentas, también el saldo medio del cuarto trimestre); después, si sube más de 20.000 € desde la última declaración o si se deja de tener algo declarado. Del 1 de enero al 31 de marzo lo avisa también el menú, hasta que confirmas que lo has presentado; lo confirmado es la referencia de los años siguientes. Los inmuebles en el extranjero no se tienen en cuenta.
 - Numo **no calcula impuestos**. El informe anual entrega los datos, avisa de pérdidas con recompra cercana y lleva una cuenta orientativa de las pérdidas pendientes de compensar, sin decidir nada.
 
-## Varios equipos
+## Cambiar de equipo
 
-Para usar Numo en más de un ordenador (Mac y Windows, por ejemplo): Ajustes → Sincronización entre equipos → «Elegir carpeta…», y elegir **en cada equipo la misma carpeta** de un servicio de nube (Proton Drive, iCloud, OneDrive, Dropbox…). La app crea dentro una carpeta `numo-app`.
+Numo se usa en **un solo equipo a la vez**. Sus datos están en ese equipo, y en una carpeta de tu nube queda lo necesario para seguir en otro: Ajustes → Copia en la nube → «Elegir carpeta…», con una carpeta de Proton Drive, iCloud, OneDrive, Dropbox… La app crea dentro una carpeta `numo-app` con las copias de la base de datos (`copias/`), el informe de cada ejercicio cerrado (`ejercicios/`) y un `LEEME.txt` que lo explica.
 
-- La base de datos no se comparte: cada equipo tiene la suya. En la carpeta hay un archivo JSON por equipo con sus registros (cuentas, activos, operaciones, plan, inmuebles), cuándo cambió cada uno, cuáles se han borrado y el histórico de precios.
-- Al sincronizar se leen los archivos de los demás y, registro a registro, **gana el cambio más reciente** (un borrado es un cambio más). Un equipo recién instalado nunca borra nada en los otros.
-- Se sincroniza al abrir la app, al volver a su ventana, poco después de cada cambio y con «Sincronizar ahora». Lo rápido que llegue al otro equipo depende del servicio de nube.
-- Antes de aplicar borrados o muchos cambios de golpe se guarda una copia en `copias/`.
-- **Cifrado opcional.** En Ajustes → Sincronización entre equipos → Cifrado se pone una contraseña, la misma en cada equipo: desde entonces lo que llega a la nube es ilegible sin ella (clave derivada con Argon2id, contenido cifrado y autenticado con XChaCha20-Poly1305). La contraseña se guarda solo en cada equipo, nunca en la carpeta. Un equipo sin contraseña no publica nada mientras haya en la carpeta archivos cifrados de otro. Si se olvida no se pierde nada: se pone otra en todos y se vuelve a publicar.
-- No viajan: las claves de Conexiones (se ponen en cada equipo), los tipos de cambio (cada equipo los descarga) ni los ajustes de apariencia.
+- La copia de hoy se renueva poco después de cada cambio y al cerrar la app. Lleva todo: registros, ajustes, historial de cambios y la clave de Conexiones.
+- **Ordenador nuevo, o el anterior se ha perdido**: instala Numo, espera a que tu servicio de nube traiga la carpeta y pulsa «Ya usaba Numo: recuperar mis datos» en la pantalla de bienvenida. Numo restaura la copia más reciente y ese equipo pasa a ser el que la usa.
+- Si un día abres Numo en el equipo anterior, avisa de que sus datos pueden estar atrasados y no escribe nada en la carpeta hasta que digas con cuáles sigues: traer la última copia, o quedarte con lo de ese equipo.
 - Conviene marcar la carpeta como «disponible sin conexión» en el servicio de nube, para que los archivos estén siempre en disco.
 
 ## Datos y copias
 
 - Base de datos: `~/Library/Application Support/app.numo.desktop/numo.db` en macOS; `%APPDATA%\app.numo.desktop\numo.db` en Windows.
-- Copia diaria automática (las 14 últimas) en la carpeta `copias/` de al lado.
+- Copia diaria automática en la carpeta `copias/` de al lado y, si hay carpeta de la nube, también allí (esa se renueva con cada cambio). Se conservan las de las dos últimas semanas, la última de cada mes del último año y la última de cada año, para siempre.
+- **Historial de cambios** (Ajustes y Operaciones): cada alta, edición y borrado, con lo que había antes. Una operación borrada o cambiada por error se recupera desde ahí.
+- El formato de todo está en [docs/datos.md](docs/datos.md): la base de datos y sus copias son SQLite, legibles sin la app.
 - Ajustes → «Guardar una copia…» y «Exportar todas las operaciones» (un CSV legible).
-- Ajustes → «Restaurar…» vuelve a una de las copias diarias o a una que guardaste. Antes guarda una copia de lo que hay, y conserva las claves y la sincronización de ese equipo. Si sincronizas, lo restaurado pasa a ser lo más reciente y los demás equipos quedan igual. Una app recién instalada y vacía puede importar un CSV con ese formato desde su pantalla de bienvenida.
+- Ajustes → «Restaurar…» vuelve a una de las copias (las de ese equipo o las de la nube) o a una que guardaste. Antes guarda una copia de lo que hay, y conserva las claves y la carpeta de la nube de ese equipo. Una app recién instalada y vacía puede importar un CSV con ese formato desde su pantalla de bienvenida.
 
 ## Licencia
 

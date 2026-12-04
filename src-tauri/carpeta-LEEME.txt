@@ -1,0 +1,41 @@
+Carpeta de Numo
+===============
+
+Esta carpeta la mantiene la app Numo (seguimiento de inversiones). Con lo que
+hay aquí se puede rehacer la app entera en otro equipo. No hace falta tocar
+nada a mano.
+
+  copias/           Copias completas de la base de datos (SQLite). La de hoy
+                    se renueva poco después de cada cambio; de las anteriores
+                    se conservan las de las dos últimas semanas, la última de
+                    cada uno de los doce últimos meses y la última de cada
+                    año, para siempre. Se llaman numo-AAAA-MM-DD.db.
+
+  ejercicios/       El informe de cada ejercicio fiscal que has cerrado, en
+                    Excel, tal como quedó el día del cierre.
+
+  equipo.json       En qué equipo se usa Numo ahora. Solo ese equipo escribe
+                    en esta carpeta.
+
+  claves/           Si existe, la pusiste tú: claves que quieres tener a mano
+                    (por ejemplo, la de firma de las actualizaciones).
+
+Seguir en otro equipo (cambio de ordenador, o el anterior se ha perdido)
+------------------------------------------------------------------------
+1. Instala Numo y deja que esta carpeta se sincronice en ese equipo
+   (márcala como «disponible sin conexión» en tu servicio de nube).
+2. En la pantalla de bienvenida pulsa «Ya usaba Numo: recuperar mis datos» y
+   elige esta carpeta.
+3. Numo restaura la copia más reciente de «copias» y desde ese momento ese
+   equipo es el que usa Numo.
+
+Numo se usa en un solo equipo a la vez. Si un día lo abres en el anterior, te
+avisará de que sus datos pueden estar atrasados y no escribirá nada aquí hasta
+que le digas en cuál de los dos sigues.
+
+Si algún día Numo deja de existir
+---------------------------------
+Nada de esto depende de la app. Las copias son bases de datos SQLite, un
+formato abierto que se abre con cualquier herramienta de SQLite; las tablas
+tienen nombres legibles (accounts, assets, txs, prices…). El formato está
+documentado en el repositorio de la app (docs/datos.md).

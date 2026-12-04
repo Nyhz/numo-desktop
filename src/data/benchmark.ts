@@ -13,7 +13,7 @@ type Get = (url: string) => Promise<string>;
 /** iShares Core MSCI World UCITS ETF (Acc). `since`: su primer cierre en Xetra. */
 export const BENCHMARK = { id: "msci-world", label: "MSCI World", isin: "IE00B4L5Y983", symbol: "EUNL.DE", currency: "EUR", since: "2009-10-14" } as const;
 
-// Va en `meta` y no en `prices`: no es un activo del usuario ni se sincroniza entre equipos.
+// Va en `meta` y no en `prices`: no es un activo del usuario.
 export const BENCH_KEY = `bench:${BENCHMARK.id}`;
 export const BENCH_FETCHED = `fetched:bench:${BENCHMARK.id}`;
 

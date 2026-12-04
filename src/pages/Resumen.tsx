@@ -291,7 +291,7 @@ export function Resumen() {
       lane,
       rows: (i): Row[] => [
         { color: "var(--acc)", label: net ? "Valor de la cartera" : "Valor", value: eur(V[i]!) },
-        { color: "var(--mute)", label: "Aportado neto", value: eur(C[i]!, 0) },
+        { color: "var(--mute)", label: "Aportado neto", value: eur(C[i]!) },
         { color: "transparent", label: "Ganancia", value: eurSigned(V[i]! - C[i]!) },
       ],
     });
@@ -313,6 +313,11 @@ export function Resumen() {
   const session = useMemo(() => sessionChange(d.positions), [d.positions]);
   const months = useMemo(() => monthlyReturns(tl), [tl]);
 
+  // Con el cursor sobre el gráfico, la variación de debajo de la cifra es la del periodo
+  // hasta ese día, no la del periodo entero: así cuadra con la cifra que se está viendo.
+  const hoverAt = view && hover ? Math.min(view.V.length - 1, hover.src + (mode === "rent" ? view.dates.length - view.ret.length : 0)) : -1;
+  const until = useMemo(() => (view && hoverAt >= 0 ? periodStats(tl, view.from, view.i0 + hoverAt) : null), [tl, view, hoverAt]);
+
   // (Antes de cualquier salida anticipada: los hooks han de llamarse siempre en el mismo orden.)
   const counted = useBootCount(tl.n ? tl.total[tl.n - 1]! : 0);
   if (d.state.accounts.length === 0) return <Welcome />;
@@ -326,8 +331,8 @@ export function Resumen() {
 
   const { stats, all, totals, invested, to, V, dates } = view;
   // Con el cursor sobre el gráfico, la cifra principal pasa a ser la de esa fecha.
-  const off = mode === "rent" ? dates.length - view.ret.length : 0;
-  const at = hover ? Math.min(V.length - 1, hover.src + off) : V.length - 1;
+  const at = hoverAt >= 0 ? hoverAt : V.length - 1;
+  const shown = until ?? stats;
   const portfolioAt = !hover && counted != null ? counted : V[at]!;
   const homesAt = view.E[at]!;
   const reserveAt = view.R[at]!;
@@ -367,23 +372,29 @@ export function Resumen() {
               className="mt-1.5 flex min-h-5 flex-wrap items-baseline gap-x-2.5 gap-y-1"
               title="Ganancia y rentabilidad de la cartera en el periodo, sin contar lo que has aportado (rentabilidad ponderada por tiempo). La TIR sí tiene en cuenta cuándo entró cada aportación, y solo se calcula con tres meses o más."
             >
-              <span className="inline-flex items-baseline gap-1.5 text-[15px] font-semibold tabular-nums" style={{ color: toneOf(stats.gain) }}>
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden className="self-center" style={{ transform: stats.gain < 0 ? "rotate(180deg)" : undefined }}>
+              <span className="inline-flex items-baseline gap-1.5 text-[15px] font-semibold tabular-nums" style={{ color: toneOf(shown.gain) }}>
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden className="self-center" style={{ transform: shown.gain < 0 ? "rotate(180deg)" : undefined }}>
                   <path d="M5 1l4 7H1z" fill="currentColor" />
                 </svg>
                 <span className="priv">
-                  <Num value={stats.gain} format={eurSigned} />
+                  <Num value={shown.gain} format={eurSigned} snap={until != null} />
                 </span>
-                <span className="font-medium opacity-85" style={{ color: toneOf(stats.twr, 0.00005) }}>
-                  <Num value={stats.twr} format={pctSigned} />
+                <span className="font-medium opacity-85" style={{ color: toneOf(shown.twr, 0.00005) }}>
+                  <Num value={shown.twr} format={pctSigned} snap={until != null} />
                 </span>
               </span>
               <span className="text-[12.5px] text-mute">
-                {RANGE_SHORT[range]}
-                {stats.xirr != null && (
+                {until ? (
+                  view.from < 0 ? "desde el inicio hasta ese día" : `desde el ${dateShort(dates[0]!)} hasta ese día`
+                ) : (
                   <>
-                    {" · TIR "}
-                    <span style={{ color: toneOf(stats.xirr) }}>{pctSigned(stats.xirr)}</span> anual
+                    {RANGE_SHORT[range]}
+                    {stats.xirr != null && (
+                      <>
+                        {" · TIR "}
+                        <span style={{ color: toneOf(stats.xirr) }}>{pctSigned(stats.xirr)}</span> anual
+                      </>
+                    )}
                   </>
                 )}
               </span>

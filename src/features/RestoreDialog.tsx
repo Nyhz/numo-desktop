@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BackupFile } from "../data/backend.ts";
-import { backend, restoreBackup, syncFolder, useApp } from "../data/store.ts";
-import { num } from "../lib/format.ts";
+import { backend, restoreBackup, useApp } from "../data/store.ts";
+import { dateShort, num } from "../lib/format.ts";
 import { closeDialog } from "../ui/dialogs.ts";
 import { Btn, Dialog, ErrorLine } from "../ui/kit.tsx";
 
@@ -15,7 +15,7 @@ function when(secs: number): string {
 
 /**
  * Qué es cada copia, por su nombre: `numo-2026-11-27.db` es la diaria y
- * `numo-2026-11-27-antes-de-sincronizar-1764233640.db`, una hecha antes de algo.
+ * `numo-2026-11-27-antes-de-restaurar-1764233640.db`, una hecha antes de algo.
  */
 function kindOf(name: string): string {
   const label = name.match(/^numo-\d{4}-\d{2}-\d{2}-(.+)-\d+\.db$/)?.[1];
@@ -26,13 +26,18 @@ function kindOf(name: string): string {
 
 const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${num(bytes / 1024 / 1024, 1)} MB` : `${num(Math.max(1, Math.round(bytes / 1024)), 0)} kB`);
 
+/** Cuándo es la copia: las diarias, el día de su nombre; las demás, el momento en que se hicieron. */
+const dated = (b: BackupFile): string => (/^numo-\d{4}-\d{2}-\d{2}\.db$/.test(b.name) ? dateShort(b.name.slice(5, 15)) : when(b.modified));
+
 /**
- * Restaurar una copia: una de las automáticas (las de la carpeta «copias») o una
- * que el usuario guardó. Antes de sustituir nada, Numo guarda una copia de lo
- * que hay, que aparece después en esta misma lista.
+ * Restaurar una copia: una de las automáticas (las de la carpeta «copias» de
+ * este equipo o las de la carpeta de la nube) o una que el usuario guardó. Antes
+ * de sustituir nada, Numo guarda una copia de lo que hay, que aparece después en
+ * esta misma lista.
  */
 export function RestoreDialog() {
-  const syncing = useApp((s) => !!syncFolder(s));
+  // La base de datos no se abrió al arrancar: se restaura para volver a tener una.
+  const broken = useApp((s) => s.status === "error");
   const [list, setList] = useState<BackupFile[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [own, setOwn] = useState<string | null>(null);
@@ -69,6 +74,10 @@ export function RestoreDialog() {
     }
   };
 
+  const local = (list ?? []).filter((b) => b.place !== "cloud");
+  const here = new Set(local.map((b) => b.name));
+  const cloud = (list ?? []).filter((b) => b.place === "cloud" && !here.has(b.name));
+
   const option = (path: string, title: string, detail: string) => (
     <label key={path} className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 ${picked === path ? "bg-wash2" : "hover:bg-wash"}`}>
       <input type="radio" name="backup" className="accent-[var(--acc)]" checked={picked === path} onChange={() => setPicked(path)} />
@@ -96,23 +105,22 @@ export function RestoreDialog() {
     >
       <div className="grid gap-4">
         <p className="text-ink2">
-          Tus datos de ahora se sustituyen por los de la copia. Antes, Numo guarda una copia de lo que hay (aparecerá aquí como «Antes de restaurar»), así que se puede deshacer. Las claves de Ajustes →
-          Conexiones y la sincronización de este equipo se conservan.
+          {broken
+            ? "La copia que elijas pasa a ser tu base de datos. El archivo que no se abre no se borra: se aparta con otro nombre en la misma carpeta."
+            : "Tus datos de ahora se sustituyen por los de la copia. Antes, Numo guarda una copia de lo que hay (aparecerá aquí como «Antes de restaurar»), así que se puede deshacer. Las claves de Ajustes → Conexiones y la sincronización de este equipo se conservan."}
         </p>
-        {syncing && (
-          <p className="text-ink2">
-            Este equipo sincroniza: lo restaurado se publica como lo más reciente y tus otros equipos quedarán igual. Lo que se añadió después de la copia se borra también en ellos.
-          </p>
-        )}
-        <div className="grid gap-0.5">
+        <div className="grid max-h-[44vh] gap-0.5 overflow-y-auto">
           {list == null ? (
             <div className="px-3 py-2 text-mute">Buscando copias…</div>
           ) : list.length === 0 && !own ? (
-            <div className="px-3 py-2 text-mute">Todavía no hay copias automáticas: Numo hace una al día, al abrir la app.</div>
+            <div className="px-3 py-2 text-mute">Todavía no hay copias automáticas: Numo hace una al día.</div>
           ) : (
             <>
               {own && option(own, "Copia elegida", own)}
-              {list.map((b) => option(b.path, `${kindOf(b.name)} · ${when(b.modified)}`, `${b.name} · ${size(b.bytes)}`))}
+              {local.length > 0 && cloud.length > 0 && <div className="px-3 pt-1 text-[12px] text-mute">En este equipo</div>}
+              {local.map((b) => option(b.path, `${kindOf(b.name)} · ${dated(b)}`, `${b.name} · ${size(b.bytes)}`))}
+              {cloud.length > 0 && <div className="px-3 pt-2 text-[12px] text-mute">En tu carpeta de Numo en la nube{local.length > 0 ? " (las que no están ya en este equipo)" : ""}</div>}
+              {cloud.map((b) => option(b.path, `${kindOf(b.name)} · ${dated(b)}`, `${b.name} · ${size(b.bytes)}`))}
             </>
           )}
         </div>

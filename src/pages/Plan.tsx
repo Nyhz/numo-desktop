@@ -5,8 +5,8 @@ import { parseNumber } from "../../shared/csv.ts";
 import { buildPlan, planContribution } from "../../shared/engine/plan.ts";
 import { viewProperties } from "../../shared/engine/realestate.ts";
 import type { Goal } from "../../shared/types.ts";
-import { contributionSpan, offAfter } from "../charts/plan-math.ts";
-import { NO_BLOCK, PlanBars, PlanCurve, PlanSplit, type PlanHot } from "../charts/plan.tsx";
+import { offAfter } from "../charts/plan-math.ts";
+import { NO_BLOCK, PlanBars, type PlanHot } from "../charts/plan.tsx";
 import { Projection } from "../charts/projection.tsx";
 import { assignAsset, derive, removeGoal, reorderGoals, reserveIds, saveGoal, useApp } from "../data/store.ts";
 import { eur, num, pct, pctOf, seriesColor } from "../lib/format.ts";
@@ -305,7 +305,6 @@ export function Plan() {
   // El campo de importe exacto solo enseña cifra cuando no coincide con un atajo (o mientras se escribe).
   const shown = custom || typing ? amountText : "";
   const amountLabel = eur(amount, Number.isInteger(amount) ? 0 : 2);
-  const span = contributionSpan(plan, amount, Math.max(...SHORTCUTS));
   const receives = alloc.some((a) => a.amountEur > 0);
 
   return (
@@ -416,24 +415,6 @@ export function Plan() {
         </Kpi>
       </Kpis>
 
-      <div className="grid items-start gap-5" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))" }}>
-        <Card title="Cuánto corrige cada euro" note="pulsa o arrastra para elegir el importe">
-          <PlanCurve plan={plan} amount={amount} max={span} onPick={setAmount} />
-          <p className="mt-3 text-[12px] text-pretty text-mute">Cuanto más baja la curva, más cerca del plan. Como todo va a un solo bloque, a partir de cierto importe ese bloque se pasa de su objetivo y la curva vuelve a subir.</p>
-        </Card>
-
-        <Card title={`Dónde poner los ${amountLabel}`} note="una sola operación, sin vender nada">
-          {receives ? (
-            <>
-              <PlanSplit alloc={alloc} amount={amount} />
-              <p className="mt-2.5 text-[12px] text-pretty text-mute">Todo va al bloque al que hoy le faltan más euros, aunque quede por encima de su objetivo: una operación en vez de varias, para ahorrar comisiones.</p>
-            </>
-          ) : (
-            <div className="text-mute">{amount > 0 ? "Ningún bloque tiene objetivo todavía: dale un peso a alguno y verás cómo repartirlo." : "Elige o escribe cuánto vas a aportar y verás cómo repartirlo."}</div>
-          )}
-        </Card>
-      </div>
-
       <div className="flex flex-wrap items-start gap-5">
         <Card
           title="Bloques del plan"
@@ -509,8 +490,8 @@ export function Plan() {
                       </L>
                       <L>
                         <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] whitespace-nowrap text-ink2">
-                          <input type="checkbox" className="accent-[var(--acc)]" checked={!a.planExcluded} onChange={(e) => void set(a.goalId, !e.target.checked)} />
-                          {a.planExcluded ? "fuera del plan" : "cuenta"}
+                          <input type="checkbox" className="accent-[var(--acc)]" aria-label={`${a.name} cuenta en el plan`} checked={!a.planExcluded} onChange={(e) => void set(a.goalId, !e.target.checked)} />
+                          {a.planExcluded && "fuera del plan"}
                         </label>
                       </L>
                     </TRow>

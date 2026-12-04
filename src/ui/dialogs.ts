@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { reducedMotion } from "./motion.ts";
 import type { Account, Asset, Mortgage, MortgageEventType, Property, Tx, TxType } from "../../shared/types.ts";
+import type { LoggedTable } from "../data/backend.ts";
 
 /** Qué diálogo está abierto. Solo hay uno a la vez. */
 export type DialogState =
@@ -10,6 +11,9 @@ export type DialogState =
   | { kind: "price"; asset: Asset }
   | { kind: "import" }
   | { kind: "restore" }
+  /** Historial de cambios: todo, o solo el de un registro (`table` es su tabla en la base de datos). */
+  | { kind: "takeover" }
+  | { kind: "history"; table?: LoggedTable; id?: string; title?: string }
   | { kind: "property"; property?: Property }
   | { kind: "mortgageEvent"; mortgage: Mortgage; type: MortgageEventType; amount?: number; mode?: "reduce_term" | "reduce_installment" }
   | { kind: "valuation"; property: Property }

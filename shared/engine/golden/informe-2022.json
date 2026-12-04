@@ -1,0 +1,156 @@
+{
+  "year": 2022,
+  "asOf": "2022-12-31",
+  "gains": [
+    {
+      "sellTxId": "ether-sell-1",
+      "assetId": "as-ether",
+      "accountId": "acc-exchange",
+      "qty": 0.25,
+      "acqDate": "2021-09-06",
+      "acqValueEur": 701.67,
+      "sellDate": "2022-06-20",
+      "saleValueEur": 249,
+      "gainEur": -452.67,
+      "review": false
+    },
+    {
+      "sellTxId": "bank-sell-1",
+      "assetId": "as-bank",
+      "accountId": "acc-broker",
+      "qty": 200,
+      "acqDate": "2021-10-04",
+      "acqValueEur": 603,
+      "sellDate": "2022-10-10",
+      "saleValueEur": 477,
+      "gainEur": -126,
+      "review": true
+    }
+  ],
+  "income": [
+    {
+      "txId": "bank-div-2022",
+      "date": "2022-05-05",
+      "type": "dividend",
+      "accountId": "acc-broker",
+      "assetId": "as-bank",
+      "country": "ES",
+      "currency": "EUR",
+      "grossNative": 16,
+      "fxRate": 1,
+      "grossEur": 16,
+      "taxSourceEur": 0,
+      "taxHomeEur": 3.04,
+      "feeEur": 0,
+      "netEur": 12.96
+    },
+    {
+      "txId": "tech-div-2022",
+      "date": "2022-06-15",
+      "type": "dividend",
+      "accountId": "acc-broker",
+      "assetId": "as-tech",
+      "country": "US",
+      "currency": "USD",
+      "grossNative": 24,
+      "fxRate": 1.04,
+      "grossEur": 23.08,
+      "taxSourceEur": 3.46,
+      "taxHomeEur": 3.73,
+      "feeEur": 0,
+      "netEur": 15.89
+    },
+    {
+      "txId": "cash-int-2022",
+      "date": "2022-12-30",
+      "type": "interest",
+      "accountId": "acc-emergency",
+      "assetId": null,
+      "country": "",
+      "currency": "EUR",
+      "grossNative": 45,
+      "fxRate": 1,
+      "grossEur": 45,
+      "taxSourceEur": 0,
+      "taxHomeEur": 8.55,
+      "feeEur": 0,
+      "netEur": 36.45
+    }
+  ],
+  "holdings": [
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-world",
+      "country": "IE",
+      "qty": 35,
+      "price": 83,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 2905
+    },
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-tech",
+      "country": "US",
+      "qty": 50,
+      "price": 48,
+      "currency": "USD",
+      "fxRate": 1.0666,
+      "valueEur": 2250.14
+    },
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-fund-bonds",
+      "country": "ES",
+      "qty": 150,
+      "price": 8.78,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 1317
+    },
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-bank",
+      "country": "ES",
+      "qty": 250,
+      "price": 2.55,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 637.5
+    },
+    {
+      "accountId": "acc-exchange",
+      "assetId": "as-ether",
+      "country": "",
+      "qty": 0.625,
+      "price": 1120,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 700
+    }
+  ],
+  "cash": [
+    {
+      "accountId": "acc-emergency",
+      "balance": 6755.89,
+      "balanceEur": 6755.89,
+      "avgQ4Eur": 6720.23
+    }
+  ],
+  "totals": {
+    "gainsEur": 0,
+    "lossesEur": -578.67,
+    "netGainEur": -578.67,
+    "saleValueEur": 726,
+    "acqValueEur": 1304.67,
+    "dividendsGrossEur": 39.08,
+    "interestGrossEur": 45,
+    "taxSourceEur": 3.46,
+    "taxHomeEur": 15.32,
+    "incomeNetEur": 65.3,
+    "feesEur": 0,
+    "tradeFeesEur": 10.99,
+    "holdingsEur": 7809.64,
+    "cashEur": 6755.89
+  }
+}

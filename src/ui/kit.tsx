@@ -333,7 +333,32 @@ export const ErrorLine = ({ text }: { text: string | null }) =>
     </div>
   ) : null;
 
-/** Diálogo modal nativo: atrapa el foco y se cierra con Esc sin código extra. */
+/**
+ * Marca en rojo y enfoca el campo `data-field={name}` del diálogo abierto: el que
+ * tiene el error que se acaba de enseñar. La marca se va al escribir en él.
+ */
+export function flagField(name: string | undefined): void {
+  if (!name) return;
+  const el = document.querySelector<HTMLElement>(`dialog[open] [data-field="${name}"]`);
+  if (!el) return;
+  el.setAttribute("aria-invalid", "true");
+  el.focus();
+  const clear = () => {
+    el.removeAttribute("aria-invalid");
+    el.removeEventListener("input", clear);
+    el.removeEventListener("change", clear);
+  };
+  el.addEventListener("input", clear);
+  el.addEventListener("change", clear);
+}
+
+/**
+ * Diálogo modal nativo: atrapa el foco sin código extra. Con cambios sin guardar,
+ * ni Esc ni un clic fuera lo cierran a la primera: avisan, y solo el segundo
+ * intento (o «Cancelar») descarta lo escrito.
+ * `cleanKey`: al cambiar, lo que haya escrito pasa a ser el punto de partida
+ * (tras «Guardar y añadir otra», el formulario vacío no tiene nada que perder).
+ */
 export function Dialog({
   open,
   onClose,
@@ -341,6 +366,7 @@ export function Dialog({
   children,
   footer,
   width = 520,
+  cleanKey,
 }: {
   open: boolean;
   onClose: () => void;
@@ -348,8 +374,12 @@ export function Dialog({
   children: ReactNode;
   footer?: ReactNode;
   width?: number;
+  cleanKey?: unknown;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // Si se ha escrito o elegido algo en un campo desde que se abrió (o desde `cleanKey`).
+  const touched = useRef(false);
+  const [warned, setWarned] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -360,6 +390,23 @@ export function Dialog({
     }
     if (!open && el.open) el.close();
   }, [open]);
+  useEffect(() => {
+    touched.current = false;
+    setWarned(false);
+  }, [open, cleanKey]);
+  // El aviso se retira solo: pasado un rato, cerrar vuelve a pedir dos intentos.
+  useEffect(() => {
+    if (!warned) return;
+    const id = setTimeout(() => setWarned(false), 5000);
+    return () => clearTimeout(id);
+  }, [warned]);
+  /** Cierre sin querer (Esc o clic fuera): con cambios, primero avisa. */
+  const dismiss = () => {
+    if (!touched.current || warned) return onClose();
+    setWarned(true);
+    // Un toque al diálogo, para que se vea que el intento de cerrar ha llegado.
+    if (!reducedMotion()) ref.current?.animate([{ transform: "scale(1)" }, { transform: "scale(1.012)" }, { transform: "scale(1)" }], { duration: 220, easing: "ease-out" });
+  };
   return (
     <dialog
       ref={ref}
@@ -367,10 +414,10 @@ export function Dialog({
       onClose={onClose}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        dismiss();
       }}
       onMouseDown={(e) => {
-        if (e.target === ref.current) onClose();
+        if (e.target === ref.current) dismiss();
       }}
     >
       {open && (
@@ -381,7 +428,19 @@ export function Dialog({
               <X size={16} />
             </IconBtn>
           </header>
-          <div className="dialog-body min-h-0 flex-1 overflow-y-auto px-5 pb-4">{children}</div>
+          <div className="dialog-body min-h-0 flex-1 overflow-y-auto px-5 pb-4" onInput={() => (touched.current = true)} onChange={() => (touched.current = true)}>
+            {children}
+          </div>
+          {warned && (
+            <div role="status" className="flex items-center justify-between gap-3 border-t border-line bg-wash px-5 py-2 text-[12.5px] text-ink2">
+              <span>
+                <span className="font-[550] text-ink">Hay cambios sin guardar.</span> Pulsa Esc otra vez para descartarlos.
+              </span>
+              <button type="button" className="shrink-0 font-medium text-ink underline decoration-line2 underline-offset-2 hover:decoration-ink" onClick={() => setWarned(false)}>
+                Seguir editando
+              </button>
+            </div>
+          )}
           {footer && <footer className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
         </div>
       )}

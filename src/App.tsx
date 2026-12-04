@@ -1,8 +1,8 @@
-import { Activity, ArrowLeftRight, Check, ChevronDown, CircleArrowUp, CloudOff, Eye, EyeOff, FileText, House, Landmark, Layers, LineChart, Moon, PanelLeft, Plus, RefreshCw, Settings, Sun, Target, X } from "lucide-react";
+import { Activity, ArrowLeftRight, Check, ChevronDown, CircleArrowUp, DatabaseBackup, Eye, EyeOff, FileText, House, Landmark, Layers, LineChart, Moon, PanelLeft, Plus, RefreshCw, Settings, Sun, Target, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Route, Router, Switch, useLocation } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
-import { backend, hideUpdate, installUpdate, isExample, setDemo, setScope, sync, syncOnFocus, updateOnFocus, useApp, useForeignPending, useHealth } from "./data/store.ts";
+import { backend, backupOnFocus, backupProblem, hideUpdate, installUpdate, isExample, setDemo, setScope, sync, updateOnFocus, useApp, useDriftedYears, useForeignPending, useHealth } from "./data/store.ts";
 import { Dialogs } from "./features/dialogs.tsx";
 import { ago, seriesColor } from "./lib/format.ts";
 import { Activo } from "./pages/Activo.tsx";
@@ -280,15 +280,16 @@ function SyncButton({ open }: { open: boolean }) {
   );
 }
 
-/** La sincronización entre equipos falla: se avisa en el menú, no solo en Ajustes. */
-function DevicesNotice({ open }: { open: boolean }) {
-  const error = useApp((s) => s.devices.error);
+/** Las copias de seguridad han dejado de hacerse: se avisa en el menú, no solo en Ajustes. */
+function BackupNotice({ open }: { open: boolean }) {
+  const problem = useApp((s) => backupProblem(s.backups));
+  const elsewhere = useApp((s) => !!s.backups?.cloudOwner);
   const [, go] = useLocation();
-  if (!error) return null;
+  if (!problem) return null;
   return (
-    <button type="button" title={`La sincronización entre equipos falla: ${error}`} aria-label="La sincronización entre equipos falla" onClick={() => go("/ajustes")} className={railItem(false, true)}>
-      <RailBody open={open} quiet accent label="Falla la sincronización">
-        <CloudOff size={18} strokeWidth={1.8} />
+    <button type="button" title={problem} aria-label="Las copias de seguridad necesitan atención" onClick={() => (elsewhere ? openDialog({ kind: "takeover" }) : go("/ajustes"))} className={railItem(false, true)}>
+      <RailBody open={open} quiet accent label={elsewhere ? "Numo está en otro equipo" : "Revisa las copias"}>
+        <DatabaseBackup size={18} strokeWidth={1.8} />
       </RailBody>
     </button>
   );
@@ -345,9 +346,17 @@ function Shell({ children }: { children: ReactNode }) {
   const [menu, toggleMenu] = useMenu();
   const wideRail = backend.native && isMac;
   const { attention, fxLate } = useHealth();
+  // Si la carpeta de la nube la usa otro equipo, se pregunta una vez al abrir con cuál se sigue.
+  const elsewhere = useApp((s) => s.backups?.cloudOwner?.id ?? null);
+  useEffect(() => {
+    if (elsewhere) openDialog({ kind: "takeover" });
+  }, [elsewhere]);
   // Una declaración de bienes en el extranjero por presentar (de enero a marzo): se avisa en Informes.
   const filings = useForeignPending();
   const filingNotice = filings.length ? `hay que presentar ${filings.length === 1 ? `el modelo ${filings[0]!.model}` : "los modelos 720 y 721"} antes del 31 de marzo` : undefined;
+  // Un ejercicio cerrado cuyas cifras ya no son las del cierre: también se avisa en Informes.
+  const drifted = useDriftedYears();
+  const driftNotice = drifted.length ? `las cifras de ${drifted.join(", ")} ya no son las del cierre` : undefined;
   const here = [...NAV_MAIN, ...NAV_SUB].find((n) => matches(n, loc));
 
   // Pastilla de la sección activa: su altura en el menú, o null si ninguna lo está.
@@ -372,11 +381,11 @@ function Shell({ children }: { children: ReactNode }) {
     scroller.current?.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }, [loc]);
 
-  // Al volver a la ventana se mira si otro equipo ha dejado cambios y si hay una versión nueva.
+  // Al volver a la ventana se mira si hay una versión nueva y si las copias están al día.
   useEffect(() => {
     const onFocus = () => {
-      syncOnFocus();
       updateOnFocus();
+      backupOnFocus();
       expirePatternLock();
     };
     window.addEventListener("focus", onFocus);
@@ -437,14 +446,14 @@ function Shell({ children }: { children: ReactNode }) {
           </span>
         </div>
         {NAV_MAIN.map((n) => (
-          <RailLink key={n.href} nav={n} open={menu} notice={n.href === "/informes" ? filingNotice : undefined} />
+          <RailLink key={n.href} nav={n} open={menu} notice={n.href === "/informes" ? (driftNotice ?? filingNotice) : undefined} />
         ))}
         <div data-tauri-drag-region className="flex-1 self-stretch" />
         {NAV_SUB.map((n) => (
           <RailLink key={n.href} nav={n} open={menu} alerts={n.href === "/activos" ? attention + fxLate : 0} />
         ))}
         <div className="mx-2 my-1.5 h-px flex-none bg-line2" />
-        <DevicesNotice open={menu} />
+        <BackupNotice open={menu} />
         <SyncButton open={menu} />
         <button type="button" title={`${hidden ? "Mostrar los importes" : "Modo privado: emborronar los importes"} · atajo: P`} aria-label="Modo privado" aria-pressed={hidden} onClick={togglePrivate} className={railItem(false, true)}>
           <RailBody open={menu} quiet accent={hidden} label="Modo privado">
@@ -468,7 +477,7 @@ function Shell({ children }: { children: ReactNode }) {
         className="@container my-2 mr-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[20px] border border-line bg-panel transition-colors duration-300"
         style={{ boxShadow: "var(--panel-shadow)" }}
       >
-        <header data-tauri-drag-region className="flex items-center gap-3.5 px-7 py-3 whitespace-nowrap @max-[920px]:gap-2 @max-[920px]:px-4">
+        <header data-tauri-drag-region className="flex items-center gap-3.5 px-7 py-3 whitespace-nowrap @max-[1100px]:gap-2.5 @max-[1100px]:px-5 @max-[920px]:gap-2 @max-[920px]:px-4">
           <div data-tauri-drag-region className="flex items-center text-[13.5px]">
             <span className="font-semibold text-ink" style={{ fontStretch: "110%" }}>
               {here?.label ?? "Numo"}
@@ -521,7 +530,12 @@ export function App() {
       <div data-tauri-drag-region className="flex h-full flex-col items-center justify-center gap-3 bg-bg p-10 text-center">
         <div className="wide text-[18px] font-semibold">No se pudo abrir la base de datos</div>
         <p className="selectable max-w-lg whitespace-pre-line text-ink2">{error}</p>
-        <p className="max-w-lg text-[12px] text-mute">Tus datos no se han modificado. Cierra la app y vuelve a abrirla; si se repite, restaura una copia de la carpeta «copias».</p>
+        <p className="max-w-lg text-[12px] text-mute">
+          Tus datos no se han modificado. Cierra la app y vuelve a abrirla; si se repite, restaura una copia: el archivo que no se abre se aparta con otro nombre, no se borra.
+        </p>
+        {backend.native && <Btn onClick={() => openDialog({ kind: "restore" })}>Restaurar una copia…</Btn>}
+        <Dialogs />
+        <Toaster />
       </div>
     );
   }

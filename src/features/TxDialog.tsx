@@ -1,14 +1,17 @@
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, Lock } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { parseNumber } from "../../shared/csv.ts";
 import { dayNum, isIsoDate, todayIso } from "../../shared/dates.ts";
 import { holdingsAt, r2, transferBasis } from "../../shared/engine/ledger.ts";
+import { closedYearOf } from "../../shared/engine/closing.ts";
 import { grossFromNet } from "../../shared/engine/reports.ts";
+import { withholdingRate } from "../../shared/engine/tax.ts";
 import { ACCOUNT_TX_TYPES, TX_LABEL, TX_TYPES, allowsTx, cashOnly, needsAsset, type Tx, type TxType } from "../../shared/types.ts";
 import { ecbRate, removeTx, restoreTx, saveTx, useDerived } from "../data/store.ts";
 import { dateShort, eur, fxRate, money, num, units } from "../lib/format.ts";
+import { setWithholds, withholds } from "../lib/retencion.ts";
 import { closeDialog } from "../ui/dialogs.ts";
-import { Btn, Dialog, Field, Pills, toast } from "../ui/kit.tsx";
+import { Btn, Dialog, Field, Pills, flagField, toast } from "../ui/kit.tsx";
 import { markFresh } from "../ui/motion.ts";
 import { AssetPicker } from "./AssetPicker.tsx";
 
@@ -34,9 +37,6 @@ type Form = {
 
 const str = (n: number | null | undefined) => (n == null || n === 0 ? "" : String(n).replace(".", ","));
 const LAST_ACCOUNT = "numo.lastAccount";
-// Si la cuenta retiene el 19 % de los intereses (las de IBAN español lo hacen). Se recuerda por cuenta.
-const WITHHOLDS = (accountId: string) => `numo.retiene.${accountId}`;
-const withholds = (accountId: string) => localStorage.getItem(WITHHOLDS(accountId)) !== "0";
 const SAVED: Record<TxType, string> = {
   buy: "Compra guardada",
   sell: "Venta guardada",
@@ -68,7 +68,9 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
         fee: str(tx.fee),
         feeCurrency: tx.feeCurrency,
         taxSource: str(tx.taxSource),
-        taxHome: str(tx.taxHome),
+        // La retención de un interés que es la que sale sola (la de su fecha) se queda como
+        // sugerencia: al corregir lo recibido se recalcula. Solo se fija la escrita a mano.
+        taxHome: tx.type === "interest" && tx.taxHome === grossFromNet(r2((tx.amount ?? 0) - tx.taxHome), withholdingRate(tx.date)).tax ? "" : str(tx.taxHome),
         toAccountId: tx.toAccountId ?? "",
         toAssetId: tx.toAssetId ?? "",
         toQuantity: str(tx.toQuantity),
@@ -104,9 +106,19 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
   };
 
   const [f, setF] = useState<Form>(initial);
-  const [withheld, setWithheld] = useState(() => (tx?.type === "interest" && tx.taxHome > 0) || withholds(tx?.accountId ?? initial().accountId));
+  const [withheld, setWithheld] = useState(() => (tx?.type === "interest" ? tx.taxHome > 0 : withholds(tx?.accountId ?? initial().accountId)));
   const [error, setError] = useState<string | null>(null);
+  /** Enseña el error y señala el campo al que se refiere. */
+  const fail = (message: string, field?: string) => {
+    setError(message);
+    flagField(field);
+  };
   const [saving, setSaving] = useState(false);
+  // La operación cae en un ejercicio cerrado (por su fecha de ahora o por la que tenía):
+  // se avisa en el formulario y el botón lo dice; guardar es entonces a sabiendas.
+  const closedYear = closedYearOf(d.state.closings, isIsoDate(f.date) ? f.date : null, tx?.date);
+  // Sube al guardar con «añadir otra»: el formulario vacío ya no tiene nada que perder.
+  const [round, setRound] = useState(0);
   // El cambio de la operación es, por este orden: el que sale del importe en EUR que
   // cargó el bróker, el que se escriba, o el de referencia del BCE (que se enseña como
   // sugerencia: no hay que borrarlo para poner otro). null = aún se está pidiendo.
@@ -164,16 +176,17 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
 
   // En el formulario manda la convención española: «1.500» es mil quinientos.
   const n = (s: string) => parseNumber(s, true);
-  // Interés: se escribe el neto recibido; la retención, si no se escribe, es el 19 % del bruto.
+  // Interés: se escribe el neto recibido; la retención, si no se escribe, es la que regía ese día (hoy, el 19 % del bruto).
+  const rate = withholdingRate(f.date || todayIso());
   const interest = useMemo(() => {
     if (!isInterest) return null;
     const net = n(f.amount);
     if (net == null || Number.isNaN(net)) return null;
     const typed = f.taxHome.trim() ? n(f.taxHome) : null;
     if (typed != null) return { net, tax: typed, gross: r2(net + typed) };
-    return withheld ? { net, ...grossFromNet(net) } : { net, tax: 0, gross: net };
+    return withheld ? { net, ...grossFromNet(net, rate) } : { net, tax: 0, gross: net };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isInterest, f.amount, f.taxHome, withheld]);
+  }, [isInterest, f.amount, f.taxHome, withheld, rate]);
   const qty = n(f.quantity) ?? 0;
   const price = n(f.price) ?? 0;
   const fee = n(f.fee) ?? 0;
@@ -264,20 +277,21 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
     };
     if (isTransfer) {
       const out = transfer?.out;
-      if (!asset) return setError("Elige el activo que sale");
+      if (!asset) return fail("Elige el activo que sale", "assetId");
       if (!part && !(out! > 0)) return setError(`No tienes participaciones de ${asset.name} en esta cuenta el ${dateShort(f.date)}`);
-      if (out == null || Number.isNaN(out) || !(out > 0)) return setError(byEur ? "Indica cuántos euros salen (y que el fondo tenga precio ese día)" : "Indica cuántas participaciones salen");
+      if (out == null || Number.isNaN(out) || !(out > 0)) return fail(byEur ? "Indica cuántos euros salen (y que el fondo tenga precio ese día)" : "Indica cuántas participaciones salen", "quantity");
       numbers.quantity = +out.toFixed(8);
       if (dest) {
         const recv = recvTyped ? n(f.toQuantity) : transfer?.estimate;
-        if (recv == null || Number.isNaN(recv) || !(recv > 0)) return setError("Escribe las participaciones recibidas: el fondo de destino no tiene precio para estimarlas");
+        if (recv == null || Number.isNaN(recv) || !(recv > 0)) return fail("Escribe las participaciones recibidas: el fondo de destino no tiene precio para estimarlas", "toQuantity");
         numbers.toQuantity = recv;
       } else numbers.toQuantity = null;
-      if (!dest && !(moveAccount && f.toAccountId)) return setError(fromFund ? "Elige el fondo de destino o la cuenta a la que pasa" : "Elige la cuenta a la que pasa");
+      if (!dest && !(moveAccount && f.toAccountId)) return fail(fromFund ? "Elige el fondo de destino o la cuenta a la que pasa" : "Elige la cuenta a la que pasa", fromFund ? "toAssetId" : "toAccountId");
     }
-    if (Object.values(numbers).some((v) => v != null && Number.isNaN(v))) return setError("Hay un número que no se entiende. Usa coma o punto para los decimales.");
-    if (foreign && eurText.trim() && !fromEur) return setError("El importe en EUR no se entiende, o falta el importe de la operación");
-    if (foreign && !(numbers.fxRate! > 0)) return setError(`Indica el cambio de ${currency}`);
+    const garbled = Object.entries(numbers).find(([, v]) => v != null && Number.isNaN(v));
+    if (garbled) return fail("Hay un número que no se entiende. Usa coma o punto para los decimales.", garbled[0]);
+    if (foreign && eurText.trim() && !fromEur) return fail("El importe en EUR no se entiende, o falta el importe de la operación", "eur");
+    if (foreign && !(numbers.fxRate! > 0)) return fail(`Indica el cambio de ${currency}`, "fxRate");
     setSaving(true);
     const res = await saveTx(
       {
@@ -293,11 +307,12 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
         note: f.note,
       },
       tx?.id,
+      { closedOk: closedYear != null },
     );
     setSaving(false);
-    if (!res.ok) return setError(res.error);
+    if (!res.ok) return fail(res.error, res.field === "feeCurrency" ? "fee" : res.field);
     localStorage.setItem(LAST_ACCOUNT, f.accountId);
-    if (isInterest) localStorage.setItem(WITHHOLDS(f.accountId), withheld || numbers.taxHome > 0 ? "1" : "0");
+    if (isInterest) setWithholds(f.accountId, withheld || numbers.taxHome > 0);
     toast(SAVED[f.type]);
     // La fila de la operación, y la de su activo en Posiciones, se resaltan un momento.
     markFresh(res.value.id, res.value.assetId, res.value.toAssetId);
@@ -305,13 +320,14 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
       // Se conservan tipo, fecha y cuenta: lo habitual es meter varias seguidas.
       set({ assetId: "", quantity: "", price: "", amount: "", fee: "", taxSource: "", taxHome: "", toAssetId: "", toQuantity: "", note: "" });
       setRecvTyped(false);
+      setRound((r) => r + 1);
       firstField.current?.focus();
     } else closeDialog();
   };
 
   const remove = async () => {
     if (!tx) return;
-    const res = await removeTx(tx.id);
+    const res = await removeTx(tx.id, { closedOk: closedYear != null });
     if (!res.ok) return setError(res.error);
     closeDialog();
     const removed = res.value;
@@ -327,28 +343,27 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
       onClose={closeDialog}
       title={tx ? `Editar ${TX_LABEL[tx.type].toLowerCase()}` : "Nueva operación"}
       width={600}
+      cleanKey={round}
       footer={
         <>
           {tx && (
-            <Btn variant="danger" className="mr-auto" onClick={remove}>
+            <Btn variant="danger" onClick={remove} title={closedYear != null ? `Es del ejercicio ${closedYear}, que está cerrado` : undefined}>
               Eliminar
             </Btn>
           )}
-          {!tx && (
-            <div className="mr-auto min-w-0 truncate text-[12.5px] text-ink2">
-              {total && isInterest && interest ? (
-                <>
-                  Bruto <span className="num font-semibold text-ink">{foreign ? money(interest.gross, currency) : eur(interest.gross / fx)}</span>
-                  {" · "}retención <span className="num font-semibold text-ink">{foreign ? money(interest.tax, currency) : eur(interest.tax / fx)}</span>
-                </>
-              ) : total && (
-                <>
-                  {f.type === "buy" ? "Coste total" : "Neto"}{" "}
-                  <span className="num font-semibold text-ink">{foreign ? `${money(total.native, currency)} · ${eur(total.eur)}` : eur(total.eur)}</span>
-                </>
-              )}
-            </div>
-          )}
+          <div className="mr-auto min-w-0 truncate text-[12.5px] text-ink2">
+            {total && isInterest && interest ? (
+              <>
+                Bruto <span className="num priv font-semibold text-ink">{foreign ? money(interest.gross, currency) : eur(interest.gross / fx)}</span>
+                {" · "}retención <span className="num priv font-semibold text-ink">{foreign ? money(interest.tax, currency) : eur(interest.tax / fx)}</span>
+              </>
+            ) : total && (
+              <>
+                {f.type === "buy" ? "Coste total" : "Neto"}{" "}
+                <span className="num priv font-semibold text-ink">{foreign ? `${money(total.native, currency)} · ${eur(total.eur)}` : eur(total.eur)}</span>
+              </>
+            )}
+          </div>
           <Btn onClick={closeDialog}>Cancelar</Btn>
           {!tx && (
             <Btn disabled={saving} onClick={() => void submit(true)} title="⌘ Intro">
@@ -356,7 +371,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
             </Btn>
           )}
           <Btn variant="cta" disabled={saving} onClick={() => void submit(false)}>
-            Guardar
+            {closedYear != null ? "Guardar de todos modos" : "Guardar"}
           </Btn>
         </>
       }
@@ -374,15 +389,18 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
           }
         }}
       >
-        <Pills size="sm" label="Tipo de operación" value={f.type} options={types.map((t) => [t, TX_LABEL[t]] as const)} onChange={(type) => set({ type })} />
+        <div>
+          <Pills size="sm" label="Tipo de operación" value={f.type} options={types.map((t) => [t, TX_LABEL[t]] as const)} onChange={(type) => set({ type })} />
+        </div>
 
         <div className="grid grid-cols-[150px_1fr] gap-3">
           <Field label="Fecha">
-            <input ref={firstField} type="date" className="field" value={f.date} max={todayIso()} onChange={(e) => set({ date: e.target.value })} />
+            <input ref={firstField} type="date" className="field" data-field="date" value={f.date} max={todayIso()} onChange={(e) => set({ date: e.target.value })} />
           </Field>
           <Field label="Cuenta">
             <select
               className="field"
+              data-field="accountId"
               value={f.accountId}
               onChange={(e) => {
                 const kind = d.accounts.get(e.target.value)?.kind;
@@ -401,14 +419,14 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
 
         {needsAsset(f.type) && !isTransfer && (
           <Field label="Activo" hint={held != null && asset ? <>Tienes <span className="priv">{units(held)}</span> en esta cuenta</> : undefined}>
-            <AssetPicker value={f.assetId} onChange={(assetId) => set({ assetId })} autoFocus={!tx && !preset?.assetId} suggest={inAccount} />
+            <AssetPicker field="assetId" value={f.assetId} onChange={(assetId) => set({ assetId })} autoFocus={!tx && !preset?.assetId} suggest={inAccount} />
           </Field>
         )}
 
         {isTrade && (
           <div className="grid grid-cols-3 gap-3">
             <Field label="Unidades">
-              <input className="field" inputMode="decimal" value={f.quantity} onChange={(e) => set({ quantity: e.target.value })} />
+              <input className="field" data-field="quantity" inputMode="decimal" value={f.quantity} onChange={(e) => set({ quantity: e.target.value })} />
             </Field>
             <Field
               label={`Precio${asset ? ` (${currency})` : ""}`}
@@ -420,7 +438,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
                 )
               }
             >
-              <input className="field" inputMode="decimal" value={f.price} onChange={(e) => set({ price: e.target.value })} />
+              <input className="field" data-field="price" inputMode="decimal" value={f.price} onChange={(e) => set({ price: e.target.value })} />
             </Field>
             <Field
               label="Comisión"
@@ -432,7 +450,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
                 )
               }
             >
-              <input className="field" inputMode="decimal" value={f.fee} onChange={(e) => set({ fee: e.target.value })} />
+              <input className="field" data-field="fee" inputMode="decimal" value={f.fee} onChange={(e) => set({ fee: e.target.value })} />
             </Field>
           </div>
         )}
@@ -440,7 +458,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
         {isInterest && (
           <div className="grid grid-cols-[1fr_76px_1fr] gap-3">
             <Field label="Recibido en la cuenta">
-              <input className="field" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
+              <input className="field" data-field="amount" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
             </Field>
             <Field label="Divisa">
               <input className="field uppercase" maxLength={3} value={f.currency} onChange={(e) => set({ currency: e.target.value.toUpperCase() })} />
@@ -457,12 +475,13 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
                     set({ taxHome: "" });
                   }}
                 >
-                  {withheld ? "19 %" : "sin retención"}
+                  {withheld ? `${num(rate * 100, 1, 0)} %` : "sin retención"}
                 </button>
               }
             >
               <input
                 className="field"
+                data-field="taxHome"
                 inputMode="decimal"
                 value={f.taxHome}
                 placeholder={withheld && interest ? num(interest.tax, 2, 2) : "0"}
@@ -475,16 +494,16 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
         {isIncome && !isInterest && (
           <div className="grid grid-cols-[1fr_76px_1fr_1fr] gap-3">
             <Field label="Importe bruto">
-              <input className="field" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
+              <input className="field" data-field="amount" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
             </Field>
             <Field label="Divisa">
               <input className="field uppercase" maxLength={3} value={f.currency} onChange={(e) => set({ currency: e.target.value.toUpperCase() })} />
             </Field>
             <Field label="Retención en origen">
-              <input className="field" inputMode="decimal" value={f.taxSource} onChange={(e) => set({ taxSource: e.target.value })} />
+              <input className="field" data-field="taxSource" inputMode="decimal" value={f.taxSource} onChange={(e) => set({ taxSource: e.target.value })} />
             </Field>
             <Field label="Retención en España">
-              <input className="field" inputMode="decimal" value={f.taxHome} onChange={(e) => set({ taxHome: e.target.value })} />
+              <input className="field" data-field="taxHome" inputMode="decimal" value={f.taxHome} onChange={(e) => set({ taxHome: e.target.value })} />
             </Field>
           </div>
         )}
@@ -492,7 +511,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
         {(cashOnly(f.type) || f.type === "fee") && (
           <div className="grid grid-cols-[1fr_76px] gap-3">
             <Field label="Importe">
-              <input className="field" inputMode="decimal" autoFocus={!tx} value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
+              <input className="field" data-field="amount" inputMode="decimal" autoFocus={!tx} value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
             </Field>
             <Field label="Divisa">
               <input className="field uppercase" maxLength={3} value={f.currency} onChange={(e) => set({ currency: e.target.value.toUpperCase() })} />
@@ -512,6 +531,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
                 )}
               </div>
               <AssetPicker
+                field="assetId"
                 value={f.assetId}
                 onChange={(assetId) => {
                   set({ assetId, toAssetId: assetId === f.toAssetId ? "" : f.toAssetId });
@@ -526,6 +546,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
                   <>
                     <input
                       className="field num h-8 w-[150px] text-right"
+                      data-field="quantity"
                       inputMode="decimal"
                       aria-label={byEur ? "Euros que salen" : "Participaciones que salen"}
                       autoFocus={!tx}
@@ -584,6 +605,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
                 <div className="field flex items-center text-[12.5px] text-mute">Primero elige qué sale</div>
               ) : fromFund ? (
                 <AssetPicker
+                  field="toAssetId"
                   value={f.toAssetId}
                   onChange={(toAssetId) => {
                     set({ toAssetId });
@@ -602,6 +624,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
                   <span className="w-[150px] shrink-0 text-[12px] text-ink2">Cuenta de destino</span>
                   <select
                     className="field h-[34px]"
+                    data-field="toAccountId"
                     value={f.toAccountId}
                     onChange={(e) => {
                       set({ toAccountId: e.target.value });
@@ -625,6 +648,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
                     <span className="w-[150px] shrink-0 text-[12px] text-ink2">Participaciones recibidas</span>
                     <input
                       className="field num h-[34px] text-right"
+                      data-field="toQuantity"
                       inputMode="decimal"
                       value={recvText}
                       onChange={(e) => {
@@ -699,6 +723,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
             >
               <input
                 className="field"
+                data-field="fxRate"
                 inputMode="decimal"
                 placeholder={ecbRateNow != null ? rateText(ecbRateNow) : ""}
                 value={fromEur ? rateText(fx) : f.fxRate}
@@ -709,7 +734,7 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
               />
             </Field>
             <Field label="O el importe en EUR" hint="sin comisiones">
-              <input className="field" inputMode="decimal" placeholder={gross > 0 && fx > 0 ? num(gross / fx, 2, 2) : ""} value={eurText} onChange={(e) => setEurText(e.target.value)} />
+              <input className="field" data-field="eur" inputMode="decimal" placeholder={gross > 0 && fx > 0 ? num(gross / fx, 2, 2) : ""} value={eurText} onChange={(e) => setEurText(e.target.value)} />
             </Field>
           </div>
         )}
@@ -718,6 +743,15 @@ export function TxDialog({ tx, preset }: { tx?: Tx; preset?: { type?: TxType; as
           <input className="field" value={f.note} onChange={(e) => set({ note: e.target.value })} />
         </Field>
 
+        {closedYear != null && (
+          <div role="status" className="flex items-start gap-2 rounded-[10px] bg-wash2 px-3 py-2 text-[13px] text-pretty text-ink2">
+            <Lock size={14} className="mt-0.5 shrink-0 text-acc" />
+            <span>
+              <span className="font-[550] text-ink">El ejercicio {closedYear} está cerrado.</span> {tx ? "Cambiar o eliminar esta operación" : "Añadir esta operación"} puede alterar las cifras con las
+              que lo cerraste; Informes te enseñará la diferencia.
+            </span>
+          </div>
+        )}
         {error && (
           <div role="alert" className="rounded-[10px] bg-wash2 px-3 py-2 text-[13px] text-down">
             {error}

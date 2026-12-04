@@ -1,12 +1,13 @@
-import { ChevronDown, Download, TriangleAlert } from "lucide-react";
+import { ChevronDown, Download, Lock, LockOpen, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { dayNum } from "../../shared/dates.ts";
 import { buildYearReport, lossCarryover, taxYearBases, yearsWithActivity, type GainRow } from "../../shared/engine/reports.ts";
 import { ASSET_KIND_LABEL, TX_LABEL } from "../../shared/types.ts";
 import { LotsTimeline, SplitBar, type LotBar } from "../charts/viz.tsx";
-import { useApp, useDerived, useForeign } from "../data/store.ts";
-import { cashSheet, gainsSheet, holdingsSheet, incomeSheet, operationsSheet, saveCsv, saveXlsx, summarySheet, txsOfYear, type Sheet } from "../lib/export.ts";
+import { closeYear, derive, isExample, reopenYear, useApp, useClosing, useDerived, useForeign } from "../data/store.ts";
+import { archiveXlsx, cashSheet, gainsSheet, holdingsSheet, incomeSheet, operationsSheet, saveCsv, saveXlsx, summarySheet, txsOfYear, type Sheet } from "../lib/export.ts";
 import { dateNumeric, dateShort, eur, eurSigned, fxRate, money, num, price, units } from "../lib/format.ts";
+import { openDialog } from "../ui/dialogs.ts";
 import { Btn, Card, HeaderSlot, Kpi, Kpis, Money, Pills, Priv, Tag, toast, toneOf } from "../ui/kit.tsx";
 import { L, LedgerIssues, TFoot, THead, TRow, Table, Welcome } from "./common.tsx";
 import { ForeignBanner, ForeignTab } from "./ForeignTab.tsx";
@@ -51,6 +52,8 @@ export function Informes() {
   const rep = useMemo(() => buildYearReport(d.ledger, d.state, d.timeline, d.scope, year, d.today), [d, year]);
 
   const foreign = useForeign(year);
+  const closing = useClosing(year);
+  const [closingBusy, setClosingBusy] = useState(false);
   const carry = useMemo(() => lossCarryover(taxYearBases(d.ledger, d.scope)).find((y) => y.year === year), [d.ledger, d.scope, year]);
 
   if (d.state.accounts.length === 0) return <Welcome />;
@@ -62,6 +65,34 @@ export function Informes() {
   const closed = rep.asOf.endsWith("-12-31");
   const review = rep.gains.filter((g) => g.review).length;
   const gross = t.dividendsGrossEur + t.interestGrossEur;
+
+  // Cerrar (o actualizar el cierre) guarda las cifras de todas las cuentas y deja el
+  // informe en Excel en la carpeta de la nube, si este equipo tiene una.
+  const close = async (update: boolean) => {
+    setClosingBusy(true);
+    const res = await closeYear(year);
+    if (!res.ok) {
+      setClosingBusy(false);
+      return toast(res.error, { tone: "error" });
+    }
+    let where: string | null = null;
+    let problem: string | null = null;
+    try {
+      const all = derive(d.state, null);
+      const full = buildYearReport(all.ledger, all.state, all.timeline, null, year, all.today);
+      const book = [summarySheet(full, "Todas las cuentas"), gainsSheet(full), incomeSheet(full), holdingsSheet(full), cashSheet(full), operationsSheet(txsOfYear(all.ledger, null, year), all.accounts, all.assets)];
+      where = isExample() ? null : await archiveXlsx(`numo-informe-${year}.xlsx`, book);
+    } catch (e) {
+      problem = e instanceof Error ? e.message : String(e);
+    }
+    setClosingBusy(false);
+    if (problem) return toast(`Ejercicio ${year} ${update ? "actualizado" : "cerrado"}, pero el informe no se pudo guardar en tu carpeta: ${problem}`, { tone: "error" });
+    toast(`Ejercicio ${year} ${update ? "actualizado con las cifras de hoy" : "cerrado"}${where ? ". Su informe queda en tu carpeta de Numo, en «ejercicios»" : ""}`);
+  };
+  const reopen = async () => {
+    const res = await reopenYear(year);
+    toast(res.ok ? `Ejercicio ${year} reabierto` : res.error, res.ok ? {} : { tone: "error" });
+  };
 
   const excel = async () => {
     const path = await saveXlsx(`numo-informe-${year}.xlsx`, sheets());
@@ -119,13 +150,84 @@ export function Informes() {
             {scopeLabel}. Todo en EUR al cambio de cada operación; las ventas se emparejan con sus compras por FIFO, juntando todas tus cuentas para un mismo valor.
             {!closed && " El año no ha terminado: posiciones y efectivo son los de hoy."}
           </div>
+          {closing.closing && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-ink2">
+              <Tag>
+                <Lock size={11} className="mr-1 inline-block align-[-1px]" />
+                Cerrado el {dateShort(closing.closing.closedAt.slice(0, 10))}
+              </Tag>
+              <span>Sus operaciones avisan antes de cambiarse.</span>
+              <button type="button" className="underline decoration-line2 underline-offset-2 hover:text-ink" onClick={() => void reopen()}>
+                Reabrir
+              </button>
+            </div>
+          )}
         </div>
-        <Btn variant="ink" onClick={excel} className="!px-[15px] !py-2">
-          <Download size={14} /> Descargar informe en Excel
-        </Btn>
+        <div className="flex flex-wrap gap-2">
+          {closing.finished && !closing.closing && (
+            <Btn onClick={() => void close(false)} disabled={closingBusy} title={`Guarda las cifras de ${year} tal como están hoy y avisa si algo las cambia después. Se puede reabrir.`}>
+              <Lock size={14} /> {closingBusy ? "Cerrando…" : "Cerrar ejercicio"}
+            </Btn>
+          )}
+          <Btn onClick={excel}>
+            <Download size={14} /> Descargar informe en Excel
+          </Btn>
+        </div>
       </section>
 
       <LedgerIssues d={d} />
+      {closing.closing && closing.drift && (
+        <Card title={`Las cifras de ${year} ya no son las del cierre`} note={`cerrado el ${dateShort(closing.closing.closedAt.slice(0, 10))} · con todas las cuentas`}>
+          <div className="grid gap-x-10 gap-y-4" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
+            {closing.drift.totals.length > 0 && (
+              <div className="grid content-start gap-1.5 text-[13px]">
+                {closing.drift.totals.map((t) => (
+                  <div key={t.key} className="flex items-baseline justify-between gap-4">
+                    <span className="text-ink2">{t.label}</span>
+                    <span className="priv num whitespace-nowrap">
+                      <span className="text-mute">{eur(t.was)} →</span> <span className="font-semibold">{eur(t.now)}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {closing.drift.lines.length > 0 && (
+              <div className="grid content-start gap-1.5 text-[13px]">
+                {closing.drift.lines.slice(0, 8).map((l, i) => (
+                  <div key={i} className="flex items-baseline justify-between gap-4">
+                    <span className="min-w-0 truncate text-ink2">
+                      {l.change === "added" ? "Nueva: " : l.change === "removed" ? "Ya no está: " : ""}
+                      {l.kind === "gain" ? "venta de " : ""}
+                      <span className="text-ink">{l.name}</span> · {dateShort(l.date)}
+                    </span>
+                    <span className="priv num whitespace-nowrap">
+                      {l.was != null && <span className="text-mute">{l.kind === "gain" ? eurSigned(l.was) : eur(l.was)}</span>}
+                      {l.was != null && l.now != null && <span className="text-mute"> → </span>}
+                      {l.now != null && <span className="font-semibold">{l.kind === "gain" ? eurSigned(l.now) : eur(l.now)}</span>}
+                    </span>
+                  </div>
+                ))}
+                {closing.drift.lines.length > 8 && <div className="text-mute">y {closing.drift.lines.length - 8} líneas más</div>}
+              </div>
+            )}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Btn size="sm" onClick={() => openDialog({ kind: "history" })}>
+              Ver el historial de cambios
+            </Btn>
+            <Btn size="sm" onClick={() => void close(true)} disabled={closingBusy}>
+              <Lock size={13} /> Dar por buenas las cifras de hoy
+            </Btn>
+            <Btn size="sm" variant="ghost" onClick={() => void reopen()}>
+              <LockOpen size={13} /> Reabrir el ejercicio
+            </Btn>
+          </div>
+          <p className="mt-3 text-[12px] text-pretty text-mute">
+            Al cerrar se guardaron las ventas y los cobros de {year} con sus importes. Algo los ha cambiado desde entonces: una operación editada o una versión nueva de Numo que
+            calcula distinto. Si el cambio es correcto, da por buenas las cifras de hoy; si no, el historial dice qué se tocó y permite deshacerlo.
+          </p>
+        </Card>
+      )}
       <ForeignBanner year={year} statuses={foreign} onOpen={tab === "ext" ? undefined : () => setTab("ext")} />
 
       {tab === "ext" && <ForeignTab year={year} statuses={foreign} />}
@@ -135,17 +237,17 @@ export function Informes() {
           <Kpi label="Resultado de ventas" note={<>ganancias <Priv>{eur(t.gainsEur, 0)}</Priv> · pérdidas <Priv>{eur(t.lossesEur, 0)}</Priv></>} tone={t.netGainEur}>
             <Money value={t.netGainEur} signed dim="soft" />
           </Kpi>
-          <Kpi priv label="Dividendos brutos">
-            {eur(t.dividendsGrossEur)}
+          <Kpi label="Dividendos brutos">
+            <Money value={t.dividendsGrossEur} dim="soft" />
           </Kpi>
-          <Kpi priv label="Intereses brutos">
-            {eur(t.interestGrossEur)}
+          <Kpi label="Intereses brutos">
+            <Money value={t.interestGrossEur} dim="soft" />
           </Kpi>
-          <Kpi priv label="Retenciones" note={<>origen <Priv>{eur(t.taxSourceEur)}</Priv> · España <Priv>{eur(t.taxHomeEur)}</Priv></>}>
-            {eur(t.taxSourceEur + t.taxHomeEur)}
+          <Kpi label="Retenciones" note={<>origen <Priv>{eur(t.taxSourceEur)}</Priv> · España <Priv>{eur(t.taxHomeEur)}</Priv></>}>
+            <Money value={t.taxSourceEur + t.taxHomeEur} dim="soft" />
           </Kpi>
-          <Kpi priv label="Otros gastos" note={<>compraventa <Priv>{eur(t.tradeFeesEur)}</Priv>, ya en cada venta</>}>
-            {eur(t.feesEur)}
+          <Kpi label="Otros gastos" note={<>compraventa <Priv>{eur(t.tradeFeesEur)}</Priv>, ya en cada venta</>}>
+            <Money value={t.feesEur} dim="soft" />
           </Kpi>
         </Kpis>
       )}

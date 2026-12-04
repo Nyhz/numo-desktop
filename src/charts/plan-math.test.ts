@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildPlan, planContribution } from "../../shared/engine/plan.ts";
 import type { Position } from "../../shared/engine/timeline.ts";
 import type { Asset, Goal } from "../../shared/types.ts";
-import { barScale, contributionSpan, deviationCurve, niceCeil, offAfter, scaleTicks } from "./plan-math.ts";
+import { barScale, offAfter, scaleTicks } from "./plan-math.ts";
 
 const goal = (id: string, targetPct: number, sortOrder = 0): Goal => ({ id, name: id, targetPct, color: 1, sortOrder, createdAt: "" });
 const pos = (id: string, valueEur: number, goalId: string | null): Position => ({
@@ -37,16 +37,6 @@ describe("cuentas de la pantalla Plan", () => {
     expect(offAfter(plan, 10000)).toBeCloseTo((25 + 30 + 5) / 2, 6);
   });
 
-  it("la curva empieza en la desviación de hoy, baja hasta un mínimo y vuelve a subir si se aporta de más", () => {
-    const curve = deviationCurve(plan, 10000, 20);
-    expect(curve).toHaveLength(21);
-    expect(curve[0]).toEqual({ amountEur: 0, offPct: plan.offPct });
-    expect(curve.at(-1)!.amountEur).toBe(10000);
-    const lowest = Math.min(...curve.map((c) => c.offPct));
-    expect(lowest).toBeLessThan(plan.offPct);
-    expect(curve.at(-1)!.offPct).toBeGreaterThan(lowest);
-  });
-
   it("cuenta también los bloques con objetivo que no reciben nada", () => {
     const withZero = buildPlan([pos("a", 6000, "global"), pos("b", 3000, "emergentes"), pos("z", 1000, "viejo")], [goal("global", 70, 0), goal("emergentes", 30, 1), goal("viejo", 0, 2)]);
     const alloc = planContribution(withZero, 1000);
@@ -57,13 +47,6 @@ describe("cuentas de la pantalla Plan", () => {
   });
 
   it("escalas", () => {
-    expect(niceCeil(9341)).toBe(10000);
-    expect(niceCeil(10000)).toBe(10000);
-    expect(niceCeil(1200)).toBe(2000);
-    expect(niceCeil(2100)).toBe(2500);
-    expect(niceCeil(0)).toBe(0);
-    expect(contributionSpan(plan, 0, 5000)).toBe(5000);
-    expect(contributionSpan(plan, 12000, 5000)).toBe(20000);
     expect(barScale(plan, [])).toBeCloseTo(77, 9);
     expect(scaleTicks(45)).toEqual([0, 10, 20, 30, 40]);
   });

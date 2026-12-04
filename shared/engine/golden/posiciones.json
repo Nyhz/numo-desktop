@@ -1,0 +1,117 @@
+{
+  "today": "2026-03-15",
+  "positions": [
+    {
+      "assetId": "as-world",
+      "qty": 18,
+      "accounts": [
+        {
+          "accountId": "acc-broker",
+          "qty": 10
+        },
+        {
+          "accountId": "acc-broker2",
+          "qty": 8
+        }
+      ],
+      "costEur": 1867,
+      "price": 131,
+      "priceDate": "2026-02-28",
+      "valueEur": 2358,
+      "unrealizedEur": 491,
+      "unrealizedPct": 0.2629887520085699,
+      "weight": 0.4054702371433435,
+      "dayChangePct": 0.007692307692307665
+    },
+    {
+      "assetId": "as-tech",
+      "qty": 20,
+      "accounts": [
+        {
+          "accountId": "acc-broker",
+          "qty": 20
+        }
+      ],
+      "costEur": 1046.04,
+      "price": 114,
+      "priceDate": "2026-02-28",
+      "valueEur": 1938.12,
+      "unrealizedEur": 892.08,
+      "unrealizedPct": 0.8528163358953769,
+      "weight": 0.3332697099288621,
+      "dayChangePct": 0.017857142857142794
+    },
+    {
+      "assetId": "as-bank",
+      "qty": 100,
+      "accounts": [
+        {
+          "accountId": "acc-broker",
+          "qty": 100
+        }
+      ],
+      "costEur": 393,
+      "price": 4.8,
+      "priceDate": "2026-02-28",
+      "valueEur": 480,
+      "unrealizedEur": 87,
+      "unrealizedPct": 0.22137404580152673,
+      "weight": 0.08253847066531166,
+      "dayChangePct": 0.010526315789473717
+    },
+    {
+      "assetId": "as-fund-global",
+      "qty": 13,
+      "accounts": [
+        {
+          "accountId": "acc-broker",
+          "qty": 13
+        }
+      ],
+      "costEur": 287,
+      "price": 32.9,
+      "priceDate": "2026-02-28",
+      "valueEur": 427.7,
+      "unrealizedEur": 140.7,
+      "unrealizedPct": 0.4902439024390243,
+      "weight": 0.07354521646573707,
+      "dayChangePct": 0.009202453987730008
+    },
+    {
+      "assetId": "as-ether",
+      "qty": 0.125,
+      "accounts": [
+        {
+          "accountId": "acc-exchange",
+          "qty": 0.125
+        }
+      ],
+      "costEur": 138.5,
+      "price": 2450,
+      "priceDate": "2026-02-28",
+      "valueEur": 306.25,
+      "unrealizedEur": 167.75,
+      "unrealizedPct": 1.211191335740072,
+      "weight": 0.05266126383594103,
+      "dayChangePct": -0.020000000000000018
+    },
+    {
+      "assetId": "as-fund-bonds",
+      "qty": 30,
+      "accounts": [
+        {
+          "accountId": "acc-broker",
+          "qty": 30
+        }
+      ],
+      "costEur": 288,
+      "price": 10.18,
+      "priceDate": "2026-02-28",
+      "valueEur": 305.4,
+      "unrealizedEur": 17.4,
+      "unrealizedPct": 0.06041666666666659,
+      "weight": 0.052515101960804535,
+      "dayChangePct": 0.0019685039370078705
+    }
+  ]
+}

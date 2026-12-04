@@ -1,0 +1,186 @@
+{
+  "year": 2024,
+  "asOf": "2024-12-31",
+  "gains": [
+    {
+      "sellTxId": "world-sell-2",
+      "assetId": "as-world",
+      "accountId": "acc-broker2",
+      "qty": 10,
+      "acqDate": "2021-01-11",
+      "acqValueEur": 801,
+      "sellDate": "2024-06-10",
+      "saleValueEur": 1098.5,
+      "gainEur": 297.5,
+      "review": false
+    },
+    {
+      "sellTxId": "world-sell-2",
+      "assetId": "as-world",
+      "accountId": "acc-broker2",
+      "qty": 10,
+      "acqDate": "2021-05-10",
+      "acqValueEur": 881.33,
+      "sellDate": "2024-06-10",
+      "saleValueEur": 1098.5,
+      "gainEur": 217.17,
+      "review": false
+    },
+    {
+      "sellTxId": "tech-sell-1",
+      "assetId": "as-tech",
+      "accountId": "acc-broker",
+      "qty": 30,
+      "acqDate": "2021-03-08",
+      "acqValueEur": 1501.5,
+      "sellDate": "2024-09-16",
+      "saleValueEur": 2429.73,
+      "gainEur": 928.23,
+      "review": false
+    },
+    {
+      "sellTxId": "global-sell-1",
+      "assetId": "as-fund-global",
+      "accountId": "acc-broker",
+      "qty": 40,
+      "acqDate": "2021-02-15",
+      "acqValueEur": 1000,
+      "sellDate": "2024-10-15",
+      "saleValueEur": 1152,
+      "gainEur": 152,
+      "review": false
+    },
+    {
+      "sellTxId": "global-sell-1",
+      "assetId": "as-fund-global",
+      "accountId": "acc-broker",
+      "qty": 5,
+      "acqDate": "2022-03-10",
+      "acqValueEur": 120,
+      "sellDate": "2024-10-15",
+      "saleValueEur": 144,
+      "gainEur": 24,
+      "review": false
+    }
+  ],
+  "income": [
+    {
+      "txId": "tech-div-2024",
+      "date": "2024-06-14",
+      "type": "dividend",
+      "accountId": "acc-broker",
+      "assetId": "as-tech",
+      "country": "US",
+      "currency": "USD",
+      "grossNative": 30,
+      "fxRate": 1.07,
+      "grossEur": 28.04,
+      "taxSourceEur": 4.21,
+      "taxHomeEur": 4.53,
+      "feeEur": 0,
+      "netEur": 19.3
+    },
+    {
+      "txId": "cash-int-2024",
+      "date": "2024-12-31",
+      "type": "interest",
+      "accountId": "acc-emergency",
+      "assetId": null,
+      "country": "",
+      "currency": "EUR",
+      "grossNative": 150,
+      "fxRate": 1,
+      "grossEur": 150,
+      "taxSourceEur": 0,
+      "taxHomeEur": 28.5,
+      "feeEur": 0,
+      "netEur": 121.5
+    }
+  ],
+  "holdings": [
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-tech",
+      "country": "US",
+      "qty": 20,
+      "price": 96,
+      "currency": "USD",
+      "fxRate": 1.0389,
+      "valueEur": 1848.11
+    },
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-world",
+      "country": "IE",
+      "qty": 10,
+      "price": 120,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 1200
+    },
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-fund-global",
+      "country": "LU",
+      "qty": 13,
+      "price": 30.1,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 391.3
+    },
+    {
+      "accountId": "acc-broker",
+      "assetId": "as-fund-bonds",
+      "country": "ES",
+      "qty": 30,
+      "price": 9.8,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 294
+    },
+    {
+      "accountId": "acc-broker2",
+      "assetId": "as-world",
+      "country": "IE",
+      "qty": 5,
+      "price": 120,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 600
+    },
+    {
+      "accountId": "acc-exchange",
+      "assetId": "as-ether",
+      "country": "",
+      "qty": 0.625,
+      "price": 3220,
+      "currency": "EUR",
+      "fxRate": 1,
+      "valueEur": 2012.5
+    }
+  ],
+  "cash": [
+    {
+      "accountId": "acc-emergency",
+      "balance": 7974.59,
+      "balanceEur": 7974.59,
+      "avgQ4Eur": 7854.41
+    }
+  ],
+  "totals": {
+    "gainsEur": 1618.9,
+    "lossesEur": 0,
+    "netGainEur": 1618.9,
+    "saleValueEur": 5922.73,
+    "acqValueEur": 4303.83,
+    "dividendsGrossEur": 28.04,
+    "interestGrossEur": 150,
+    "taxSourceEur": 4.21,
+    "taxHomeEur": 33.03,
+    "incomeNetEur": 140.8,
+    "feesEur": 0,
+    "tradeFeesEur": 5.7,
+    "holdingsEur": 6345.91,
+    "cashEur": 7974.59
+  }
+}

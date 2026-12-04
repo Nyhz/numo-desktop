@@ -1,6 +1,7 @@
 import { addMonths, dayNum, isoOf } from "../dates.ts";
 import type { Account, AppState, Asset, TxType } from "../types.ts";
 import { holdingsAt, r2, rebuyWindowMonths, type Ledger } from "./ledger.ts";
+import { CARRY_YEARS, crossLimit } from "./tax.ts";
 import type { Scope, Timeline } from "./timeline.ts";
 
 /** País según el prefijo del ISIN (XS y similares no identifican un país). */
@@ -13,15 +14,13 @@ export const countryOfIsin = (isin: string | null | undefined): string => {
 /** País donde se retienen los dividendos de un activo: el que tenga puesto o, si no, el del ISIN. */
 export const taxCountryOf = (asset: { isin?: string | null; taxCountry?: string | null } | null | undefined): string => asset?.taxCountry || countryOfIsin(asset?.isin);
 
-/** Retención a cuenta del IRPF sobre dividendos e intereses pagados en España. */
-export const RETENCION_ES = 0.19;
-
 /**
- * Bruto y retención a partir de lo que llega a la cuenta. El banco calcula la
+ * Bruto y retención a partir de lo que llega a la cuenta, con el tipo de
+ * retención de la fecha del cobro (ver `withholdingRate`). El banco calcula la
  * retención sobre el bruto y la redondea al céntimo; aquí se busca el bruto
  * que, retenido así, deja exactamente ese neto.
  */
-export const grossFromNet = (net: number, rate = RETENCION_ES): { gross: number; tax: number } => {
+export const grossFromNet = (net: number, rate: number): { gross: number; tax: number } => {
   if (!(net > 0) || !(rate > 0)) return { gross: r2(net), tax: 0 };
   const guess = r2(net / (1 - rate));
   for (const g of [guess, r2(guess - 0.01), r2(guess + 0.01)]) {
@@ -109,14 +108,6 @@ export type YearReport = {
     cashEur: number;
   };
 };
-
-/**
- * Parte del saldo positivo de dividendos e intereses con la que se pueden
- * compensar pérdidas de ventas en la base del ahorro (25 % desde 2018).
- */
-const crossLimit = (year: number): number => (year >= 2018 ? 0.25 : year === 2017 ? 0.2 : year === 2016 ? 0.15 : year === 2015 ? 0.1 : 0);
-/** Ejercicios siguientes en los que se puede compensar una pérdida. */
-const CARRY_YEARS = 4;
 
 export type TaxYearBase = { year: number; netGainEur: number; incomeEur: number };
 export type LossYear = {

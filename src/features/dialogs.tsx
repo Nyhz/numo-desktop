@@ -9,9 +9,11 @@ import { backend, getApp, importPlan, isExample, sync, syncSoon, removeAccount, 
 import { countryOfIsin } from "../../shared/engine/reports.ts";
 import { ALL_COUNTRIES, countryName, dateBrief, dateShort, num, price } from "../lib/format.ts";
 import { closeDialog, useDialog } from "../ui/dialogs.ts";
-import { Btn, Dialog, ErrorLine, Field, toast } from "../ui/kit.tsx";
+import { Btn, Dialog, ErrorLine, Field, flagField, toast } from "../ui/kit.tsx";
 import { MortgageEventDialog, PropertyDialog, ValuationDialog } from "./property-dialogs.tsx";
+import { HistoryDialog } from "./HistoryDialog.tsx";
 import { RestoreDialog } from "./RestoreDialog.tsx";
+import { TakeoverDialog } from "./TakeoverDialog.tsx";
 import { TxDialog } from "./TxDialog.tsx";
 
 /**
@@ -42,7 +44,10 @@ function AccountDialog({ account }: { account?: Account }) {
 
   const save = async () => {
     const res = await saveAccount(f, account?.id);
-    if (!res.ok) return setError(res.error);
+    if (!res.ok) {
+      flagField(res.field);
+      return setError(res.error);
+    }
     toast(account ? "Cuenta guardada" : "Cuenta creada");
     closeDialog();
   };
@@ -94,10 +99,10 @@ function AccountDialog({ account }: { account?: Account }) {
         }}
       >
         <Field label="Nombre">
-          <input className="field" autoFocus placeholder="p. ej. Bróker principal" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+          <input className="field" data-field="name" autoFocus placeholder="p. ej. Bróker principal" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         </Field>
         <Field label="Entidad" hint="opcional">
-          <input className="field" value={f.institution} onChange={(e) => setF({ ...f, institution: e.target.value })} />
+          <input className="field" data-field="institution" value={f.institution} onChange={(e) => setF({ ...f, institution: e.target.value })} />
         </Field>
         <div className="grid grid-cols-[1fr_96px] gap-3">
           <Field label="Tipo">
@@ -114,7 +119,7 @@ function AccountDialog({ account }: { account?: Account }) {
             </select>
           </Field>
           <Field label="Divisa">
-            <input className="field uppercase" maxLength={3} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} />
+            <input className="field uppercase" data-field="currency" maxLength={3} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} />
           </Field>
         </div>
         <Field label="País de la entidad" hint="para los modelos 720 y 721">
@@ -288,15 +293,20 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
       }
     }
     const res = await saveAsset({ ...data, symbol: data.symbol || null, isin: data.isin || null, taxCountry: data.taxCountry || null }, asset?.id);
-    if (!res.ok) return setError(res.error);
+    if (!res.ok) {
+      flagField(res.field);
+      return setError(res.error);
+    }
     // Uno recién dado de alta no se tiene todavía: queda archivado hasta su primera compra.
     const done = asset ? "Activo guardado" : "Activo añadido: aparecerá en la lista al registrar su primera compra";
     toast(probe ? `${done} · ${price(probe.price, probe.currency)} a ${dateBrief(probe.date, todayIso())}` : done);
     closeDialog();
     if (changed) syncSoon();
   };
+  const [confirming, setConfirming] = useState(false);
   const remove = async () => {
     if (!asset) return;
+    setConfirming(false);
     const res = await removeAsset(asset.id);
     if (!res.ok) return setError(res.error);
     toast("Activo eliminado");
@@ -311,17 +321,27 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
       title={asset ? "Editar activo" : "Añadir activo"}
       width={500}
       footer={
-        <>
-          {asset && (
-            <Btn variant="danger" className="mr-auto" onClick={remove}>
-              Eliminar
+        confirming ? (
+          <>
+            <span className="mr-auto text-[13px] text-ink2">Se borrará con su histórico de precios. No se puede deshacer.</span>
+            <Btn onClick={() => setConfirming(false)}>Conservar</Btn>
+            <Btn variant="danger" onClick={remove}>
+              Eliminar activo
             </Btn>
-          )}
-          <Btn onClick={closeDialog}>Cancelar</Btn>
-          <Btn variant="cta" onClick={save} disabled={busy}>
-            {busy ? "Comprobando…" : failedKey === key ? "Guardar igualmente" : asset ? "Guardar" : "Añadir activo"}
-          </Btn>
-        </>
+          </>
+        ) : (
+          <>
+            {asset && (
+              <Btn variant="danger" className="mr-auto" onClick={() => setConfirming(true)}>
+                Eliminar
+              </Btn>
+            )}
+            <Btn onClick={closeDialog}>Cancelar</Btn>
+            <Btn variant="cta" onClick={save} disabled={busy}>
+              {busy ? "Comprobando…" : failedKey === key ? "Guardar igualmente" : asset ? "Guardar" : "Añadir activo"}
+            </Btn>
+          </>
+        )
       }
     >
       <form
@@ -376,7 +396,7 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
           </div>
         )}
         <Field label="Nombre">
-          <input className="field" data-autofocus={asset ? "" : undefined} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+          <input className="field" data-field="name" data-autofocus={asset ? "" : undefined} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         </Field>
         <div className="grid grid-cols-[1fr_96px] gap-3">
           <Field label="Tipo">
@@ -389,7 +409,7 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
             </select>
           </Field>
           <Field label="Divisa">
-            <input className="field uppercase" maxLength={3} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} />
+            <input className="field uppercase" data-field="currency" maxLength={3} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} />
           </Field>
         </div>
         <Field label="De dónde sale el precio">
@@ -403,10 +423,10 @@ function AssetDialog({ asset, stay }: { asset?: Asset; stay?: boolean }) {
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="ISIN" hint={SOURCE_BY_ISIN[f.priceSource] ? "necesario" : "opcional"}>
-            <input className="field uppercase" maxLength={12} value={f.isin} onChange={(e) => setF({ ...f, isin: e.target.value.toUpperCase() })} />
+            <input className="field uppercase" data-field="isin" maxLength={12} value={f.isin} onChange={(e) => setF({ ...f, isin: e.target.value.toUpperCase() })} />
           </Field>
           <Field label={code?.label ?? "Código en la fuente"} hint={!code ? "no se usa" : code.required ? "necesario" : (code.hint ?? "opcional")}>
-            <input className="field" placeholder={code ? `p. ej. ${code.example}` : ""} disabled={!code} value={f.symbol} onChange={(e) => setF({ ...f, symbol: e.target.value })} />
+            <input className="field" data-field="symbol" placeholder={code ? `p. ej. ${code.example}` : ""} disabled={!code} value={f.symbol} onChange={(e) => setF({ ...f, symbol: e.target.value })} />
           </Field>
         </div>
         {f.kind !== "crypto" && (
@@ -501,7 +521,7 @@ function PriceDialog({ asset }: { asset: Asset }) {
                 {recent.map(([dt, v]) => (
                   <tr key={dt}>
                     <td>{dateShort(dt)}</td>
-                    <td className="r">{num(v, 4, 2)}</td>
+                    <td className="r">{price(v, asset.currency)}</td>
                     <td className="r w-0">
                       <Btn size="sm" variant="ghost" onClick={() => void setPrice(asset.id, dt, null)}>
                         Quitar
@@ -711,6 +731,10 @@ export function Dialogs() {
       return <PatternDialog key={dlg.mode} mode={dlg.mode} thenHide={dlg.thenHide} />;
     case "restore":
       return <RestoreDialog />;
+    case "takeover":
+      return <TakeoverDialog />;
+    case "history":
+      return <HistoryDialog table={dlg.table} id={dlg.id} title={dlg.title} />;
     case "property":
       return <PropertyDialog property={dlg.property} />;
     case "mortgageEvent":

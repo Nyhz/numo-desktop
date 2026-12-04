@@ -1,4 +1,4 @@
-import type { Account, AppState, Asset, ForeignFiling, Goal, Mortgage, MortgageEvent, Point, Property, PropertyValuation, Tx } from "../../shared/types.ts";
+import type { Account, AppState, Asset, ForeignFiling, Goal, Mortgage, MortgageEvent, Point, Property, PropertyValuation, Tx, YearClosing } from "../../shared/types.ts";
 
 /**
  * Un cambio sobre los datos guardados. La interfaz nunca escribe SQL: describe
@@ -6,52 +6,85 @@ import type { Account, AppState, Asset, ForeignFiling, Goal, Mortgage, MortgageE
  * los traduce a una única transacción de SQLite.
  */
 export type Op =
-  // Los cambios sobre registros del usuario pueden llevar `at`: el momento del cambio
-  // cuando viene de otro equipo (sincronización). Sin él, cuenta el momento de guardarlo.
-  | { op: "putAccount"; row: Account; at?: string }
+  | { op: "putAccount"; row: Account }
   /** Borra la cuenta y todas sus operaciones. */
-  | { op: "delAccount"; id: string; at?: string }
-  | { op: "putAsset"; row: Asset; at?: string }
-  | { op: "delAsset"; id: string; at?: string }
-  | { op: "putTx"; row: Tx; at?: string }
-  | { op: "delTx"; id: string; at?: string }
+  | { op: "delAccount"; id: string }
+  | { op: "putAsset"; row: Asset }
+  | { op: "delAsset"; id: string }
+  | { op: "putTx"; row: Tx }
+  | { op: "delTx"; id: string }
   /** Con `replace` se sustituye el histórico entero del activo. */
   | { op: "prices"; assetId: string; points: Point[]; replace?: boolean }
   | { op: "delPrice"; assetId: string; date: string }
   | { op: "splits"; assetId: string; points: Point[] }
   | { op: "fx"; currency: string; points: Point[] }
   | { op: "meta"; key: string; value: string }
-  | { op: "putGoal"; row: Goal; at?: string }
+  | { op: "putGoal"; row: Goal }
   /** Los activos del bloque quedan sin asignar. */
-  | { op: "delGoal"; id: string; at?: string }
-  | { op: "putProperty"; row: Property; at?: string }
+  | { op: "delGoal"; id: string }
+  | { op: "putProperty"; row: Property }
   /** Borra también su hipoteca, eventos y valoraciones. */
-  | { op: "delProperty"; id: string; at?: string }
-  | { op: "putMortgage"; row: Mortgage; at?: string }
-  | { op: "delMortgage"; id: string; at?: string }
-  | { op: "putMortgageEvent"; row: MortgageEvent; at?: string }
-  | { op: "delMortgageEvent"; id: string; at?: string }
-  | { op: "putValuation"; row: PropertyValuation; at?: string }
-  | { op: "delValuation"; id: string; at?: string }
-  | { op: "putFiling"; row: ForeignFiling; at?: string }
-  | { op: "delFiling"; id: string; at?: string };
+  | { op: "delProperty"; id: string }
+  | { op: "putMortgage"; row: Mortgage }
+  | { op: "delMortgage"; id: string }
+  | { op: "putMortgageEvent"; row: MortgageEvent }
+  | { op: "delMortgageEvent"; id: string }
+  | { op: "putValuation"; row: PropertyValuation }
+  | { op: "delValuation"; id: string }
+  | { op: "putFiling"; row: ForeignFiling }
+  | { op: "delFiling"; id: string }
+  | { op: "putClosing"; row: YearClosing }
+  | { op: "delClosing"; id: string };
 
 export type Meta = Record<string, string>;
 export type Loaded = { state: AppState; meta: Meta };
 
-/** Registros del usuario que se sincronizan entre equipos, en orden de dependencia. */
-export const ENTITIES = ["accounts", "goals", "assets", "properties", "mortgages", "txs", "mortgageEvents", "valuations", "filings"] as const;
-export type Entity = (typeof ENTITIES)[number];
-export type Stamp = { entity: Entity; id: string; at: string; deleted: boolean };
 export type AppInfo = { version: string; dbPath: string; smoke: boolean };
-/** `modified`: segundos desde 1970. */
-export type BackupFile = { path: string; name: string; modified: number; bytes: number };
+/** `modified`: segundos desde 1970. `place`: en este equipo o en la carpeta de la nube. */
+export type BackupFile = { path: string; name: string; modified: number; bytes: number; place: "local" | "cloud" };
+/** De cuándo es la última copia en cada sitio (`AAAA-MM-DD`) y por qué falló, si falló. */
+export type BackupStatus = {
+  localLast: string | null;
+  localCount: number;
+  localError: string | null;
+  /** Carpeta de las copias en la nube; null si este equipo no tiene carpeta. */
+  cloudDir: string | null;
+  cloudLast: string | null;
+  cloudCount: number;
+  cloudError: string | null;
+  /**
+   * El equipo que usa ahora la carpeta de la nube, si no es este (`since`: desde
+   * qué día). Mientras lo haya, este equipo no sube copias: Numo se usa en uno
+   * solo a la vez.
+   */
+  cloudOwner: { id: string; name: string; since: string } | null;
+};
+/** Tablas cuyos cambios quedan en el historial, con el nombre que tienen en la base de datos. */
+export const LOGGED_TABLES = ["accounts", "assets", "txs", "goals", "properties", "mortgages", "mortgage_events", "property_valuations", "foreign_filings", "year_closings"] as const;
+export type LoggedTable = (typeof LOGGED_TABLES)[number];
+/**
+ * Un cambio del historial: la fila de antes y la de después, ya con los nombres
+ * de campo de la app. `batch` agrupa lo que se guardó de una vez.
+ */
+export type Change = {
+  seq: number;
+  at: string;
+  table: LoggedTable;
+  id: string;
+  action: "insert" | "update" | "delete";
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  batch: number;
+};
+export type ChangeQuery = { table?: LoggedTable; id?: string; before?: number; limit?: number };
 
 export interface Backend {
   /** true dentro de la app de escritorio; false en la vista previa del navegador. */
   readonly native: boolean;
   load(): Promise<Loaded>;
   apply(ops: Op[]): Promise<void>;
+  /** El historial de cambios, del más reciente al más antiguo. `before`: solo los anteriores a ese `seq`. */
+  changes(query: ChangeQuery): Promise<Change[]>;
   httpGet(url: string): Promise<string>;
   /** Devuelve dónde se guardó, o null si el usuario canceló. */
   saveFile(name: string, data: string | Uint8Array): Promise<string | null>;
@@ -65,16 +98,15 @@ export interface Backend {
   checkUpdate(): Promise<{ version: string; notes: string } | null>;
   /** Descarga e instala la versión nueva y reinicia la app; `onProgress` recibe el porcentaje descargado. */
   installUpdate(onProgress: (pct: number) => void): Promise<void>;
-  // ── Sincronización entre equipos (solo en la app de escritorio) ──
-  /** Cuándo cambió por última vez cada registro, y cuáles se han borrado. */
-  stamps(): Promise<Stamp[]>;
-  /** Pide al usuario la carpeta compartida; devuelve la que se usará (o null si cancela). */
-  syncPick(): Promise<string | null>;
-  /** `sealed`: estaba cifrado en la carpeta. `locked`: lo está y aquí no hay contraseña, o no es la misma (el texto no se puede leer). */
-  syncRead(dir: string): Promise<Array<{ name: string; text: string; sealed?: boolean; locked?: boolean }>>;
-  syncWrite(dir: string, name: string, text: string): Promise<void>;
-  /** Copia de seguridad inmediata de la base de datos, con una etiqueta en el nombre. */
-  backupNow(label: string): Promise<void>;
+  // ── La carpeta de la nube y las copias (solo en la app de escritorio) ──
+  /** Pide al usuario la carpeta de la nube; devuelve la que se usará (o null si cancela). */
+  cloudPick(): Promise<string | null>;
+  /** Este equipo pasa a ser el que usa Numo: lo deja dicho en la carpeta y sube su copia. */
+  cloudClaim(): Promise<void>;
+  /** Cómo están las copias. Con `run`, antes hace la diaria si falta y pone al día la de la nube. */
+  backupStatus(run: boolean): Promise<BackupStatus>;
+  /** Guarda el Excel de un ejercicio cerrado en la carpeta de la nube; null si este equipo no tiene o no es el que la usa. */
+  archiveReport(name: string, bytes: Uint8Array): Promise<string | null>;
   // ── Restaurar una copia (solo en la app de escritorio) ──
   /** Las copias de la carpeta «copias», de la más reciente a la más antigua. */
   backups(): Promise<BackupFile[]>;
@@ -211,6 +243,12 @@ export function reduce(loaded: Loaded, ops: Op[]): Loaded {
       case "delFiling":
         state = { ...state, filings: state.filings.filter((f) => f.id !== o.id) };
         break;
+      case "putClosing":
+        state = { ...state, closings: upsert(state.closings, o.row) };
+        break;
+      case "delClosing":
+        state = { ...state, closings: state.closings.filter((c) => c.id !== o.id) };
+        break;
     }
   }
   return { state, meta };
@@ -229,5 +267,6 @@ export const EMPTY_STATE: AppState = {
   mortgageEvents: [],
   valuations: [],
   filings: [],
+  closings: [],
   lastSync: null,
 };

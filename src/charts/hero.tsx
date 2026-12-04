@@ -190,9 +190,9 @@ export function stackModel(o: Common & { series: Array<{ label: string; color: s
   });
   const f = frame(o.dates, 0, Math.max(1, ...cum[m]!), o.axis, true);
   const layers: Layer[] = [];
-  for (let k = 0; k < m; k++) layers.push({ d: `${f.path(cum[k + 1]!)}${f.back(cum[k]!)}Z`, fill: o.series[k]!.color, opacity: 0.72 });
-  for (let k = 1; k < m; k++) layers.push({ d: f.path(cum[k]!), stroke: "var(--panel)", width: 1.5 });
-  layers.push({ d: f.path(cum[m]!), stroke: "var(--ink)", width: 1.5, main: true });
+  // Relleno suave y, por arriba, la línea de su color: como el resto de gráficos, sin bloques opacos.
+  for (let k = 0; k < m; k++) layers.push({ d: `${f.path(cum[k + 1]!)}${f.back(cum[k]!)}Z`, fill: o.series[k]!.color, opacity: 0.26 });
+  for (let k = 1; k <= m; k++) layers.push({ d: f.path(cum[k]!), stroke: o.series[k - 1]!.color, width: 1.5, main: k === m });
   return {
     n: f.n,
     layers,

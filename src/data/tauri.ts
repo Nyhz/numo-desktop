@@ -1,7 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Account, AppState, Asset, ForeignFiling, Goal, Mortgage, MortgageEvent, Point, Property, PropertyValuation, Tx } from "../../shared/types.ts";
-import type { AppInfo, Backend, BackupFile, Entity, Loaded, Meta, Op } from "./backend.ts";
-import { stampOf } from "./sync.ts";
+import type { Account, AppState, Asset, ForeignFiling, Goal, Mortgage, MortgageEvent, Point, Property, PropertyValuation, Tx, YearClosing } from "../../shared/types.ts";
+import type { AppInfo, Backend, BackupFile, BackupStatus, Change, Loaded, LoggedTable, Meta, Op } from "./backend.ts";
 
 type Statement = { sql: string; params?: unknown[]; many?: unknown[][] };
 type Cell = string | number | null;
@@ -108,9 +107,39 @@ const FILING: Array<[string, keyof ForeignFiling]> = [
   ["items", "items"],
   ["created_at", "createdAt"],
 ];
+const CLOSING: Array<[string, keyof YearClosing]> = [
+  ["id", "id"],
+  ["year", "year"],
+  ["closed_at", "closedAt"],
+  ["figures", "figures"],
+  ["created_at", "createdAt"],
+];
 const BOOLEANS = new Set(["trackCash", "archived", "planExcluded"]);
 /** Campos que se guardan como JSON en una columna de texto. */
-const JSONS = new Set(["blocks", "items"]);
+const JSONS = new Set(["blocks", "items", "figures"]);
+/** Columnas de cada tabla del historial, para leer sus filas con los nombres de campo de la app. */
+const COLUMNS: Record<LoggedTable, Array<[string, string]>> = {
+  accounts: ACCOUNT,
+  assets: ASSET,
+  txs: TX,
+  goals: GOAL,
+  properties: PROPERTY,
+  mortgages: MORTGAGE,
+  mortgage_events: MORTGAGE_EVENT,
+  property_valuations: VALUATION,
+  foreign_filings: FILING,
+  year_closings: CLOSING,
+};
+
+/** Una fila del historial (JSON con nombres de columna) como el registro que era. */
+function rowOf(table: LoggedTable, json: Cell): Record<string, unknown> | null {
+  if (typeof json !== "string") return null;
+  const raw = parseJson(json) as Record<string, unknown> | null;
+  if (!raw || typeof raw !== "object") return null;
+  const out: Record<string, unknown> = {};
+  for (const [col, field] of COLUMNS[table] ?? []) out[field] = BOOLEANS.has(field) ? !!raw[col] : JSONS.has(field) ? parseJson(raw[col] as Cell) : (raw[col] ?? null);
+  return out;
+}
 
 function upsert<T>(table: string, cols: Array<[string, keyof T]>, row: T): Statement {
   const names = cols.map(([c]) => c);
@@ -127,50 +156,9 @@ function upsert<T>(table: string, cols: Array<[string, keyof T]>, row: T): State
 // Las claves foráneas (ON DELETE CASCADE / SET NULL) limpian lo que cuelga de la fila.
 const del = (table: string, id: string): Statement => ({ sql: `DELETE FROM ${table} WHERE id = ?1`, params: [id] });
 
-/** Qué registros arrastra cada borrado: [tipo, tabla, condición sobre ?1 = id borrado]. Debe coincidir con `cascadeOf` (sync.ts). */
-const CASCADE: Partial<Record<Op["op"], Array<[Entity, string, string]>>> = {
-  delAccount: [["txs", "txs", "account_id = ?1 OR to_account_id = ?1"]],
-  delMortgage: [["mortgageEvents", "mortgage_events", "mortgage_id = ?1"]],
-  delProperty: [
-    ["mortgageEvents", "mortgage_events", "mortgage_id IN (SELECT id FROM mortgages WHERE property_id = ?1)"],
-    ["mortgages", "mortgages", "property_id = ?1"],
-    ["valuations", "property_valuations", "property_id = ?1"],
-  ],
-};
-
-/** Marca de un cambio local: la hora de ahora o, si ya hay una igual o posterior, un milisegundo más. */
-export const MONOTONIC_STAMP = `INSERT INTO sync_stamps (entity, id, at, deleted) VALUES (?1, ?2, ?3, ?4)
-  ON CONFLICT(entity, id) DO UPDATE SET
-    at = CASE WHEN excluded.at > sync_stamps.at THEN excluded.at ELSE strftime('%Y-%m-%dT%H:%M:%fZ', sync_stamps.at, '+0.001 seconds') END,
-    deleted = excluded.deleted`;
-
 function toStatements(ops: Op[]): Statement[] {
   const out: Statement[] = [];
-  const now = new Date().toISOString();
   for (const o of ops) {
-    // Cada cambio sobre un registro del usuario deja su marca de tiempo (para sincronizar equipos).
-    const stamp = stampOf(o, now);
-    if (stamp) {
-      // Lo que se borra en cascada también queda anotado como borrado (antes de que desaparezca).
-      for (const [entity, table, where] of CASCADE[o.op] ?? []) {
-        out.push({
-          sql: `INSERT INTO sync_stamps (entity, id, at, deleted) SELECT '${entity}', id, ?2, 1 FROM ${table} WHERE ${where} ON CONFLICT(entity, id) DO UPDATE SET at = excluded.at, deleted = 1`,
-          params: [stamp.id, stamp.at],
-        });
-      }
-      out.push(
-        "at" in o && o.at
-          ? // Lo que llega de otro equipo trae su hora.
-            {
-              sql: "INSERT INTO sync_stamps (entity, id, at, deleted) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(entity, id) DO UPDATE SET at = excluded.at, deleted = excluded.deleted",
-              params: [stamp.entity, stamp.id, stamp.at, stamp.deleted ? 1 : 0],
-            }
-          : // Un cambio hecho aquí queda siempre por delante del último conocido de ese
-            // registro, aunque el reloj de otro equipo vaya adelantado: si no, una
-            // corrección hecha aquí perdería contra lo que ese equipo firmó «en el futuro».
-            { sql: MONOTONIC_STAMP, params: [stamp.entity, stamp.id, stamp.at, stamp.deleted ? 1 : 0] },
-      );
-    }
     switch (o.op) {
       case "putAccount":
         out.push(upsert("accounts", ACCOUNT, o.row));
@@ -262,6 +250,12 @@ function toStatements(ops: Op[]): Statement[] {
       case "delFiling":
         out.push(del("foreign_filings", o.id));
         break;
+      case "putClosing":
+        out.push(upsert("year_closings", CLOSING, o.row));
+        break;
+      case "delClosing":
+        out.push(del("year_closings", o.id));
+        break;
     }
   }
   return out;
@@ -299,7 +293,7 @@ export const tauriBackend: Backend = {
   native: true,
 
   async load(): Promise<Loaded> {
-    const [accounts, assets, txs, prices, fx, splits, metaRows, goals, properties, mortgages, mortgageEvents, valuations, filings] = await Promise.all([
+    const [accounts, assets, txs, prices, fx, splits, metaRows, goals, properties, mortgages, mortgageEvents, valuations, filings, closings] = await Promise.all([
       selectAll<Account>("accounts", ACCOUNT, "created_at, name"),
       selectAll<Asset>("assets", ASSET, "name"),
       selectAll<Tx>("txs", TX, "date, created_at"),
@@ -314,6 +308,7 @@ export const tauriBackend: Backend = {
       selectAll<MortgageEvent>("mortgage_events", MORTGAGE_EVENT, "date"),
       selectAll<PropertyValuation>("property_valuations", VALUATION, "date"),
       selectAll<ForeignFiling>("foreign_filings", FILING, "year, model"),
+      selectAll<YearClosing>("year_closings", CLOSING, "year"),
     ]);
     const meta: Meta = {};
     for (const [k, v] of metaRows) {
@@ -321,13 +316,33 @@ export const tauriBackend: Backend = {
       if (key.startsWith("secret:")) meta[`connected:${key.slice(7)}`] = "1";
       else meta[key] = v as string;
     }
-    const state: AppState = { accounts, assets, txs, prices, fx, splits, goals, properties, mortgages, mortgageEvents, valuations, filings, lastSync: meta.lastSync ?? null };
+    const state: AppState = { accounts, assets, txs, prices, fx, splits, goals, properties, mortgages, mortgageEvents, valuations, filings, closings, lastSync: meta.lastSync ?? null };
     return { state, meta };
   },
 
   async apply(ops) {
     const statements = toStatements(ops);
     if (statements.length) await invoke("db_batch", { statements });
+  },
+
+  async changes({ table, id, before, limit = 200 }) {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    const add = (clause: string, value: unknown) => {
+      params.push(value);
+      where.push(clause.replace("?", `?${params.length}`));
+    };
+    if (table) add("tbl = ?", table);
+    if (id) add("id = ?", id);
+    if (before != null) add("seq < ?", before);
+    params.push(limit);
+    const rows = await query(`SELECT seq, at, tbl, id, action, before, after, batch FROM changes ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ?${params.length}`, params);
+    return rows
+      .filter((r) => (r[2] as string) in COLUMNS)
+      .map((r): Change => {
+        const t = r[2] as LoggedTable;
+        return { seq: r[0] as number, at: r[1] as string, table: t, id: r[3] as string, action: r[4] as Change["action"], before: rowOf(t, r[5]!), after: rowOf(t, r[6]!), batch: r[7] as number };
+      });
   },
 
   httpGet: (url) => invoke<string>("http_get", { url }),
@@ -339,14 +354,10 @@ export const tauriBackend: Backend = {
 
   exportBackup: (name) => invoke<string | null>("export_backup", { name }),
   info: () => invoke<AppInfo>("app_info"),
-  async stamps() {
-    const rows = await query("SELECT entity, id, at, deleted FROM sync_stamps");
-    return rows.map(([entity, id, at, deleted]) => ({ entity: entity as Entity, id: id as string, at: at as string, deleted: !!deleted }));
-  },
-  syncPick: () => invoke<string | null>("sync_pick_dir"),
-  syncRead: (dir) => invoke<Array<{ name: string; text: string; sealed: boolean; locked: boolean }>>("sync_read", { dir }),
-  syncWrite: (dir, name, text) => invoke<void>("sync_write", { dir, name, text }),
-  backupNow: (label) => invoke<void>("backup_now", { label }),
+  cloudPick: () => invoke<string | null>("cloud_pick_dir"),
+  cloudClaim: () => invoke<void>("cloud_claim"),
+  backupStatus: (run) => invoke<BackupStatus>("backup_status", { run }),
+  archiveReport: (name, bytes) => invoke<string | null>("archive_report", { name, bytes: Array.from(bytes) }),
   startupError: () => invoke<string | null>("startup_error"),
   backups: () => invoke<BackupFile[]>("backups_list"),
   backupPick: () => invoke<string | null>("backup_pick"),

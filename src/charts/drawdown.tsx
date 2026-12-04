@@ -22,8 +22,9 @@ export function DrawdownCard({ returns, start }: { returns: Float64Array; /** N�
     const dd = drawdown(returns);
     const n = dd.series.length;
     const step = tickStep(-dd.worst * 100);
-    // El eje llega al múltiplo del paso que queda por debajo de la caída máxima.
-    const low = -Math.max(step, Math.ceil((-dd.worst * 100) / step - 1e-9) * step) / 100;
+    // El eje acaba un poco por debajo de la caída máxima, no en la marca siguiente:
+    // con una caída del 8,1 % y marcas cada 4, llegar al 12 % dejaba un tercio vacío.
+    const low = -Math.max(step, -dd.worst * 100 * 1.08) / 100;
     const ticks: number[] = [];
     for (let q = 0; q >= low * 100 - 1e-9; q -= step) ticks.push(q);
     const y = (v: number) => (v / low) * 100;

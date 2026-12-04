@@ -10,7 +10,7 @@ import { openDialog } from "./dialogs.ts";
 // Con un patrón establecido, ponerlo no pide nada y quitarlo pide el patrón. Al
 // tercer fallo seguido ya no se puede probar más: pasadas 24 horas el modo privado
 // se quita solo y el patrón se borra (así un patrón olvidado nunca deja la app
-// emborronada para siempre). Todo es de este equipo: no se sincroniza.
+// emborronada para siempre). Todo es de este equipo: no va en las copias.
 
 const KEY = "numo.private";
 const PATTERN = "numo.pattern";

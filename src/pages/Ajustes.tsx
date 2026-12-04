@@ -4,9 +4,9 @@ import { txsToCsv } from "../../shared/csv.ts";
 import { todayIso } from "../../shared/dates.ts";
 import { fxHealth } from "../../shared/engine/health.ts";
 import { ACCENTS, useAccent, useTheme } from "../App.tsx";
-import { backend, checkUpdate, chooseSyncFolder, connectionStatus, deviceOf, isExample, installUpdate, renameDevice, saveSecret, setDemo, setSyncPassword, stopSync, sync, syncDevices, syncFolder, syncSealed, useApp, type Service } from "../data/store.ts";
+import { backend, backupProblem, checkUpdate, chooseCloudFolder, cloudFolder, connectionStatus, installUpdate, isExample, refreshBackups, saveSecret, setDemo, stopCloud, sync, type Service, useApp } from "../data/store.ts";
 import { saveText } from "../lib/export.ts";
-import { ago, dateBrief, num } from "../lib/format.ts";
+import { ago, dateBrief, dateShort, num } from "../lib/format.ts";
 import { openDialog } from "../ui/dialogs.ts";
 import { usePattern } from "../ui/privacy.ts";
 import { Btn, toast } from "../ui/kit.tsx";
@@ -57,6 +57,29 @@ function Row({ title, children, action }: { title: string; children: ReactNode; 
       </div>
       {action}
     </div>
+  );
+}
+
+/** De cuándo es la última copia diaria en este equipo y en la carpeta de la nube, y si algo falla. */
+function BackupState() {
+  const backups = useApp((s) => s.backups);
+  const today = todayIso();
+  // Al abrir Ajustes se hace la copia de hoy si falta y se vuelve a mirar cómo están.
+  useEffect(() => void refreshBackups(true), []);
+  if (!backups) return null;
+  const problem = backupProblem(backups);
+  const line = (last: string | null, count: number) => (last ? `última del ${dateBrief(last, today)} · ${count} ${count === 1 ? "guardada" : "guardadas"}` : "todavía ninguna");
+  return (
+    <span className="mt-1.5 block">
+      <span className="block">
+        <span className="font-medium text-ink">En este equipo:</span> {line(backups.localLast, backups.localCount)}
+      </span>
+      <span className="block">
+        <span className="font-medium text-ink">En tu carpeta de la nube:</span>{" "}
+        {backups.cloudDir ? line(backups.cloudLast, backups.cloudCount) : "no hay carpeta. Elige una en «Copia en la nube» y tendrás tus datos a salvo fuera de este ordenador."}
+      </span>
+      {problem && <span className="mt-1 block font-medium text-down">{problem}</span>}
+    </span>
   );
 }
 
@@ -118,135 +141,78 @@ function Connection({ service, title, children, placeholder }: { service: Servic
   );
 }
 
-/** Sincronización con los otros equipos del usuario a través de una carpeta compartida. */
-function Devices() {
+/** La carpeta de la nube: dónde queda la copia con la que seguir en otro equipo. */
+function Cloud() {
   const example = useApp((s) => isExample(s));
-  const dir = useApp((s) => syncFolder(s));
-  const deviceJson = useApp((s) => s.loaded.meta["sync:device"] ?? "");
-  const last = useApp((s) => s.loaded.meta["sync:last"] ?? null);
-  const devices = useApp((s) => s.devices);
-  const device = deviceOf();
-  const [name, setName] = useState(device?.name ?? "");
-  useEffect(() => setName(deviceOf()?.name ?? ""), [deviceJson]);
-  const sealed = useApp((s) => syncSealed(s));
-  const [password, setPassword] = useState("");
-  const seal = async (next: string) => {
-    const res = await setSyncPassword(next);
-    if (res.ok || !/al menos 8/.test(res.error)) setPassword("");
-    if (!res.ok) return toast(res.error, { tone: "error" });
-    toast(next ? "Cifrado activo: pon la misma contraseña en tus otros equipos" : "Cifrado quitado: los archivos vuelven a ir sin cifrar");
-  };
+  const dir = useApp((s) => cloudFolder(s));
+  const backups = useApp((s) => s.backups);
+  const [busy, setBusy] = useState(false);
+  const today = todayIso();
 
   const choose = async () => {
-    const res = await chooseSyncFolder();
+    setBusy(true);
+    const res = await chooseCloudFolder();
+    setBusy(false);
     if (!res.ok) return toast(res.error, { tone: "error" });
-    if (res.value) toast(res.value.pulled ? `Sincronizado: ${res.value.pulled} registros traídos de tus otros equipos` : "Carpeta lista: este equipo ya publica sus cambios");
-  };
-  const now = async () => {
-    const res = await syncDevices();
-    if (!res.ok) return toast(res.error, { tone: "error" });
-    const { pulled = 0, deleted = 0 } = res.value ?? {};
-    toast(pulled || deleted ? `Sincronizado: ${pulled} traídos${deleted ? ` · ${deleted} borrados` : ""}` : "Todo estaba al día");
+    if (!res.value) return;
+    toast(res.value.restored ? `Datos recuperados de la copia del ${dateShort(res.value.restored.slice(5, 15))}. Desde ahora Numo se usa en este equipo.` : "Carpeta lista: la copia de Numo se guarda ahí y se renueva con cada cambio");
   };
   const stop = async () => {
-    const res = await stopSync();
-    toast(res.ok ? "Este equipo ha dejado de sincronizar" : res.error, res.ok ? {} : { tone: "error" });
+    const res = await stopCloud();
+    toast(res.ok ? "Este equipo ya no guarda copias en la nube" : res.error, res.ok ? {} : { tone: "error" });
   };
 
   if (!dir) {
     return (
       <Row
-        title="Carpeta compartida"
+        title="Carpeta de la nube"
         action={
-          <Btn onClick={() => void choose()} disabled={example}>
+          <Btn onClick={() => void choose()} disabled={example || busy}>
             Elegir carpeta…
           </Btn>
         }
       >
-        Para usar Numo en varios equipos, elige en cada uno la misma carpeta de un servicio de nube (Proton Drive, iCloud, OneDrive, Dropbox…). La app crea dentro una carpeta
-        «numo-app», donde cada equipo deja sus cambios y lee los de los demás; la base de datos no se comparte.
+        Elige una carpeta de un servicio de nube (Proton Drive, iCloud, OneDrive, Dropbox…). Numo crea dentro una carpeta «numo-app» y deja en ella una copia de la base de datos, que renueva poco
+        después de cada cambio, y el informe de cada ejercicio cerrado. Con esa carpeta basta para seguir en otro ordenador si cambias de equipo o este se pierde.
       </Row>
     );
   }
+  const owner = backups?.cloudOwner;
   return (
     <>
       <Row
-        title="Carpeta compartida"
+        title="Carpeta de la nube"
         action={
           <div className="flex gap-2">
-            <Btn onClick={() => void now()} disabled={devices.busy}>
-              {devices.busy ? "Sincronizando…" : "Sincronizar ahora"}
+            <Btn onClick={() => void choose()} disabled={busy}>
+              Cambiar…
             </Btn>
-            <Btn onClick={() => void stop()} disabled={devices.busy}>
-              Dejar de sincronizar
+            <Btn onClick={() => void stop()} disabled={busy}>
+              Dejar de copiar
             </Btn>
           </div>
         }
       >
         <span className="selectable block break-all">{dir}</span>
-        <span className="mt-1 block">
-          Última sincronización: {ago(last)}.{" "}
-          {devices.peers.length
-            ? `Otros equipos: ${devices.peers.map((p) => `${p.name} (publicó ${ago(p.writtenAt)})`).join(", ")}.`
-            : "Todavía no hay ningún otro equipo en esta carpeta: elige la misma en el siguiente."}
-        </span>
-        {devices.error && <span className="mt-1 block font-medium text-down">{devices.error}</span>}
-        {devices.notes.map((n, i) => (
-          <span key={i} className="mt-1 block text-acc">
-            {n}
+        {owner ? (
+          <span className="mt-1.5 flex flex-wrap items-center gap-2.5">
+            <span className="font-medium text-acc">
+              Numo se usa ahora en «{owner.name}» (desde el {dateBrief(owner.since, today)}): este equipo no guarda copias aquí.
+            </span>
+            <Btn size="sm" onClick={() => openDialog({ kind: "takeover" })}>
+              Seguir en este equipo…
+            </Btn>
           </span>
-        ))}
-      </Row>
-      <Row
-        title="Nombre de este equipo"
-        action={
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void renameDevice(name).then((r) => toast(r.ok ? "Nombre guardado" : r.error, r.ok ? {} : { tone: "error" }));
-            }}
-          >
-            <input className="field w-52" value={name} onChange={(e) => setName(e.target.value)} aria-label="Nombre de este equipo" />
-            <Btn type="submit" disabled={!name.trim() || name.trim() === device?.name}>
-              Guardar
-            </Btn>
-          </form>
-        }
-      >
-        Así lo verán tus otros equipos.
-      </Row>
-      <Row
-        title={sealed ? "Cifrado · activo" : "Cifrado"}
-        action={
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void seal(password);
-            }}
-          >
-            <input className="field w-52" type="password" autoComplete="new-password" placeholder={sealed ? "Nueva contraseña" : "Contraseña"} value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Contraseña de la sincronización" />
-            <Btn type="submit" disabled={!password || devices.busy}>
-              {sealed ? "Cambiar" : "Cifrar"}
-            </Btn>
-            {sealed && (
-              <Btn onClick={() => void seal("")} disabled={devices.busy}>
-                Quitar
-              </Btn>
-            )}
-          </form>
-        }
-      >
-        {sealed
-          ? "Lo que este equipo deja en la carpeta no se puede leer sin la contraseña, que tiene que ser la misma en todos tus equipos."
-          : "Los archivos de la carpeta van sin cifrar: quien pueda leer tu nube puede leer tu cartera. Pon una contraseña y repítela en cada equipo."}{" "}
-        Si la olvidas no pierdes nada: pones otra en todos y se vuelve a publicar.
+        ) : backups?.cloudError ? (
+          <span className="mt-1 block font-medium text-down">{backups.cloudError}</span>
+        ) : (
+          <span className="mt-1 block">{backups?.cloudLast ? `Copia al día: la última es del ${dateBrief(backups.cloudLast, today)}.` : "Todavía no hay ninguna copia: se hará en cuanto registres algo."}</span>
+        )}
       </Row>
       <div className="border-t border-line px-5 py-3 text-[12px] text-pretty text-mute">
-        Se sincroniza al abrir la app, al volver a su ventana y poco después de cada cambio. Si el mismo registro se cambia en dos equipos, gana el cambio más reciente. Marca la carpeta
-        como «disponible sin conexión» en tu servicio de nube. Las claves de Conexiones no viajan: se ponen en cada equipo. La contraseña del cifrado se guarda en este equipo, dentro de la base de datos
-        y de sus copias.
+        Numo se usa en un solo equipo a la vez. La copia de la nube se renueva poco después de cada cambio y al cerrar la app. Para cambiar de ordenador, instala Numo en el nuevo, pulsa «Ya usaba
+        Numo: recuperar mis datos» y elige esta carpeta: desde ese momento es él quien la usa. Marca la carpeta como «disponible sin conexión» en tu servicio de nube. Las copias llevan la clave de
+        Conexiones.
       </div>
     </>
   );
@@ -334,8 +300,14 @@ export function Ajustes() {
             </div>
           }
         >
-          Tus datos viven en un único archivo en este ordenador (no es una copia: es la base de datos de la app). Numo guarda además una copia diaria, las 14 últimas, en la carpeta «copias» que hay a su lado. La copia que guardas tú no lleva tus claves (la de Indexa Capital ni la contraseña de sincronización): al restaurarla se conservan las que ya tienes aquí.
+          Tus datos viven en un único archivo en este ordenador (no es una copia: es la base de datos de la app). Numo guarda una copia al día en la carpeta «copias» que hay a su lado y, si tienes
+          carpeta en la nube, otra allí: las de las dos últimas semanas, la última de cada mes del último año y la última de cada año, para siempre. La copia que guardas tú a mano no lleva la clave
+          de Indexa Capital.
+          <BackupState />
           <div className="selectable mt-1 text-[12px] break-all text-mute">Base de datos: {info?.dbPath}</div>
+        </Row>
+        <Row title="Historial de cambios" action={<Btn onClick={() => openDialog({ kind: "history" })}>Ver el historial</Btn>}>
+          Cada alta, edición y borrado queda anotado con lo que había antes y lo que hay después. Una operación borrada o cambiada por error se recupera desde ahí.
         </Row>
         <Row
           title="Exportar todas las operaciones"
@@ -384,12 +356,13 @@ export function Ajustes() {
           Valor de tu plan o de tus fondos, directamente de la gestora. De su respuesta solo se guarda el precio y la fecha.
         </Connection>
         <div className="border-t border-line px-5 py-3 text-[12px] text-pretty text-mute">
-          El token se guarda en tu base de datos, en este ordenador, y solo viaja a Indexa. Va incluido en las copias de seguridad: no compartas una copia sin quitarlo antes.
+          El token se guarda en tu base de datos, en este ordenador, y solo viaja a Indexa. Va incluido en las copias automáticas (las de este equipo y las de tu carpeta de la nube), para que un
+          ordenador nuevo no tenga que volver a pedírtelo, pero no en la que guardas a mano con «Guardar una copia…».
         </div>
       </Group>
 
-      <Group title="Sincronización entre equipos">
-        <Devices />
+      <Group title="Copia en la nube">
+        <Cloud />
       </Group>
 
       <Group title="Versión">

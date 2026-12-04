@@ -1,7 +1,7 @@
 import { planContribution, type Allocation, type Plan } from "../../shared/engine/plan.ts";
 
 // Cuentas de la pantalla Plan que el motor no da hechas: la desviación que
-// quedaría tras una aportación y las escalas de sus gráficos. Todo sale de
+// quedaría tras una aportación y la escala de sus barras. Todo sale de
 // `planContribution`; aquí no se decide ningún reparto.
 
 /**
@@ -20,30 +20,6 @@ export function offAfter(plan: Plan, amountEur: number, alloc: Allocation[] = pl
   }
   return sum / 2;
 }
-
-export type CurvePoint = { amountEur: number; offPct: number };
-
-/** La desviación en función del importe aportado, de 0 a `maxEur`. */
-export function deviationCurve(plan: Plan, maxEur: number, steps = 50): CurvePoint[] {
-  return Array.from({ length: steps + 1 }, (_, i) => {
-    const amountEur = (maxEur * i) / steps;
-    return { amountEur, offPct: offAfter(plan, amountEur) };
-  });
-}
-
-/** Redondea hacia arriba a un número «de eje»: 1, 2, 2,5 o 5 por una potencia de diez. */
-export function niceCeil(v: number): number {
-  if (!(v > 0)) return 0;
-  const pow = 10 ** Math.floor(Math.log10(v));
-  for (const m of [1, 2, 2.5, 5]) if (v <= m * pow * (1 + 1e-9)) return m * pow;
-  return 10 * pow;
-}
-
-/**
- * Hasta qué importe llega la curva: en torno a una décima parte de lo que hay
- * en el plan, sin quedarse por debajo del atajo más alto ni del importe elegido.
- */
-export const contributionSpan = (plan: Plan, amountEur: number, floorEur: number): number => niceCeil(Math.max(plan.totalEur * 0.1, floorEur, amountEur));
 
 /** Tope de la escala común de las barras, en %: cabe el mayor peso, objetivo o peso tras aportar, con un 10 % de aire. */
 export function barScale(plan: Plan, alloc: Allocation[]): number {

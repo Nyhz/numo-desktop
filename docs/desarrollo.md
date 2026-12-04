@@ -1,6 +1,6 @@
 # Desarrollo de Numo
 
-Notas para quien trabaja en el código. Lo que hace la app y cómo se usa está en el [README](../README.md).
+Notas para quien trabaja en el código. Lo que hace la app y cómo se usa está en el [README](../README.md); dónde están los datos y en qué formato, en [datos.md](datos.md); y por qué está hecha así, en [decisiones.md](decisiones.md).
 
 ## Poner en marcha
 
@@ -10,6 +10,7 @@ pnpm dev            # abre la app en modo desarrollo
 pnpm build          # genera Numo App.app en src-tauri/target/release/bundle/macos/
 pnpm test           # tests del motor de cálculo y de los lectores de datos de mercado
 pnpm test:native    # tests del núcleo nativo (Rust)
+pnpm test:ui        # recorre todas las pantallas en un navegador (bajo demanda; ver «Pruebas de pantallas»)
 pnpm typecheck
 pnpm dev:web        # solo la interfaz en un navegador, con la cartera de ejemplo
 ```
@@ -27,21 +28,21 @@ Una idea manda sobre todo lo demás: **solo se guarda lo que tú registras** (cu
 | Carpeta | Qué hay |
 |---|---|
 | `shared/` | Modelo de datos, validación y el **motor de cálculo** (funciones puras, con tests): libro de operaciones y lotes FIFO, serie diaria y rentabilidad, informe anual, plan, hipoteca, formato CSV. |
-| `src/data/` | Almacén de estado, datos de mercado y la frontera con el núcleo nativo. La interfaz describe cambios (`Op`); nunca escribe SQL. |
+| `src/data/` | Almacén de estado, datos de mercado y la frontera con el núcleo nativo. La interfaz describe cambios (`Op`); nunca escribe SQL. El almacén está partido por temas en `src/data/store/` (`core` el estado y la cola de escritura, `boot`, `prices`, `cloud` carpeta de la nube y copias, `records` altas y ediciones, `fiscal` cierres y modelos 720/721, `history`, `update`, `derived`); `store.ts` solo los reexporta. |
 | `src/charts/`, `src/ui/`, `src/features/`, `src/pages/` | Interfaz (React). Gráficos propios en HTML/SVG; tokens visuales en `src/styles.css`. |
-| `src-tauri/` | Núcleo nativo en Rust. Hace lo que la interfaz no puede: SQLite (lecturas y lotes de escritura en una transacción), HTTPS limitado a los servidores de datos (Deutsche Börse, BME, Nasdaq, fundinfo, Binance, Indexa Capital, Yahoo Finance, Financial Times y el BCE), leer y escribir los archivos de sincronización, guardar archivos y actualizar la app. |
+| `src-tauri/` | Núcleo nativo en Rust, un módulo por tarea: `db.rs` (abrir, migrar, historial de cambios, lotes de escritura), `backup.rs` (copias y restauración), `cloud.rs` (la carpeta de la nube y qué equipo la usa), `net.rs` (red), `update.rs`, y `tests.rs`. Hace lo que la interfaz no puede: SQLite (lecturas y lotes de escritura en una transacción), HTTPS limitado a los servidores de datos (Deutsche Börse, BME, Nasdaq, fundinfo, Binance, Indexa Capital, Yahoo Finance, Financial Times y el BCE), leer y escribir los archivos de sincronización, guardar archivos y actualizar la app. |
 
 - **Ojo**: las de las bolsas y fundinfo no son APIs documentadas, sino los servicios que usan sus propias webs; pueden cambiar sin aviso. Por eso existen el respaldo y la pantalla Activos.
 - **Modo privado**: es solo visual. `src/ui/privacy.ts` marca `<html data-private>` y el CSS desenfoca lo que lleve la clase `.priv`; una cifra nueva hay que marcarla.
-- **Sincronización**: la lógica está en `src/data/sync.ts` (pura, con pruebas de varios equipos simulados); el núcleo nativo solo lee y escribe los archivos, y los cifra si hay contraseña.
-  - Por registro gana el cambio más reciente. Un cambio hecho aquí se firma siempre por delante del último conocido de ese registro (`MONOTONIC_STAMP` en `tauri.ts`), aunque otro equipo tenga el reloj adelantado.
-  - Los precios viajan con dos marcas en `meta`: `history:<activo>` (cuándo se rehízo el histórico; el más reciente sustituye a los demás) y `pricemarks:<activo>` (precios puestos o quitados a mano; por fecha gana lo último).
-  - Los campos que una versión anterior no publicaba (`ADDED` en `sync.ts`) conservan el valor local.
-  - Todas las escrituras pasan por una cola (`exclusive` en `store.ts`); lo que llega de otro equipo se decide y se aplica dentro de ella.
-  - El archivo compartido se escribe en un temporal y se sustituye de golpe.
-- **Copias de seguridad**: en `copias/`, junto a la base de datos. Se conservan las 14 diarias más recientes y las 10 últimas de cada otra clase (antes de sincronizar, antes de restaurar).
+- **Un solo equipo**: no hay sincronización entre equipos. En la carpeta de la nube (`cloud.rs`) queda una copia de la base de datos que `cloud_sync` (`backup.rs`) renueva cuando cambia el último número del historial: al abrir, poco después de cada cambio (`whenChanged` en `store/core.ts`) y al cerrar la ventana.
+  - `equipo.json` dice qué equipo usa Numo. Solo ese escribe en la carpeta; otro tiene que reclamarla (`cloud_claim`), y entonces la copia de hoy del anterior se aparta, no se pisa.
+  - Lo que es de cada equipo va en `meta` con el prefijo `cloud:` (su identificador, su carpeta, qué copió por última vez): no viaja en las copias y se conserva al restaurar.
+  - Todas las escrituras pasan por una cola (`exclusive` en `store/core.ts`); restaurar una copia se hace entero dentro de ella.
+- **Copias de seguridad**: en `copias/`, junto a la base de datos, y en la carpeta de la nube. Se conservan 14 diarias, la última de cada uno de los 12 últimos meses, la última de cada año y las 10 últimas de cada otra clase (antes de actualizar, de sincronizar, de restaurar). Detalle en [datos.md](datos.md).
+- **Historial de cambios**: lo escriben disparadores temporales que `install_audit` (`db.rs`) crea al abrir, a partir de las columnas de cada tabla de `LOGGED`. Una tabla nueva con datos del usuario se añade a esa lista y a `LOGGED_TABLES` en `src/data/backend.ts`.
+- **Cifras del pasado**: `shared/engine/golden.test.ts` compara el motor con una cartera de referencia. Si falla, el cambio de cifras tiene que ser intencionado y explicarse (ver [decisiones.md](decisiones.md)). Las reglas fiscales que cambian por ley van con fecha en `shared/engine/tax.ts`.
 - **Una sola instancia**: abrir Numo otra vez trae al frente la ventana abierta (no aplica con `NUMO_DATA_DIR`).
-- **Token de Indexa y contraseña de la sincronización**: se guardan en la tabla `meta` con el prefijo `secret:`; el núcleo nativo los usa y la interfaz solo sabe si existen.
+- **Token de Indexa**: se guarda en la tabla `meta` con el prefijo `secret:`; el núcleo nativo lo usa y la interfaz solo sabe si existe.
 - **Datos de otra carpeta**: `NUMO_DATA_DIR=/otra/carpeta` usa otra carpeta de datos (pruebas). Hasta la 0.3 la app tenía otro nombre y otra carpeta de datos; la primera vez que se abre copia esa base de datos a la nueva y no toca la antigua.
 
 ## El nombre
@@ -54,7 +55,16 @@ La app se llama **Numo** en todo lo que enseña: ventana, textos, avisos, inform
 NUMO_SMOKE=1 NUMO_DATA_DIR=$(mktemp -d) <ruta a Numo App.app>/Contents/MacOS/numo-app
 ```
 
-Abre la app contra una carpeta temporal, escribe y relee de SQLite, importa un CSV, consulta el BCE, imprime el resultado y se cierra. `NUMO_DEBUG=1` muestra cada petición de red.
+Abre la app contra una carpeta temporal, escribe y relee de SQLite, importa un CSV, cierra un ejercicio, comprueba el historial, hace la copia diaria y la de una carpeta de nube de mentira, restaura, consulta el BCE, imprime el resultado y se cierra. `NUMO_DEBUG=1` muestra cada petición de red. Para probar sin empaquetar: `pnpm tauri build --debug --no-bundle` y el ejecutable queda en `src-tauri/target/debug/numo-app`.
+
+## Pruebas de pantallas
+
+```
+pnpm test:ui                    # todas las pantallas, tema claro y oscuro, ~40 s
+pnpm test:ui --solo informes    # solo las que coincidan
+```
+
+No forma parte de las comprobaciones automáticas: se lanza a mano después de un cambio grande en la interfaz. Abre la cartera de ejemplo en un Chromium sin ventana, entra en cada pantalla en los dos temas, comprueba que no hay errores en la consola ni contenido que se desborde y recorre los flujos principales (nueva operación, activos, cuentas, informes, modo privado). Deja capturas en la carpeta temporal del sistema. Necesita un Chromium de Playwright (`pnpm exec playwright-core install chromium`) o la ruta a uno en `NUMO_CHROME`.
 
 ## Publicar una versión
 

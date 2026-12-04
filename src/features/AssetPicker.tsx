@@ -69,7 +69,10 @@ export function AssetPicker({
   exclude,
   suggest,
   kind,
+  field,
 }: {
+  /** Nombre del campo, para que un error del formulario lo señale (ver `flagField`). */
+  field?: string;
   value: string;
   onChange: (id: string) => void;
   autoFocus?: boolean;
@@ -284,6 +287,7 @@ export function AssetPicker({
         className="field pl-9"
         autoFocus={autoFocus}
         data-autofocus={autoFocus ? "" : undefined}
+        data-field={field}
         role="combobox"
         aria-expanded={open}
         aria-controls="asset-options"

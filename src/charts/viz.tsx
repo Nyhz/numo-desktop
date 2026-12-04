@@ -372,7 +372,7 @@ export function ReturnBars({ rows }: { rows: ReturnRow[] }) {
 
 // ── Franja de concentración ────────────────────────────────────────────────
 
-/** Un segmento por elemento con anchura = peso; el acento se va apagando. */
+/** Un segmento por elemento con anchura = peso; el acento se va apagando, sin llegar a perderse contra el fondo. */
 export function Strip({ items, hot, onHover, height = 38 }: { items: Array<{ key: string; value: number }>; hot: string | null; onHover: (key: string | null) => void; height?: number }) {
   return (
     <div className="flex gap-[3px]" style={{ height }} onMouseLeave={() => onHover(null)}>
@@ -383,7 +383,7 @@ export function Strip({ items, hot, onHover, height = 38 }: { items: Array<{ key
           className="min-w-[2px] rounded-[5px] transition-[background] duration-150"
           style={{
             flex: `${Math.max(it.value, 0.0001)} 1 0`,
-            background: hot === it.key ? "var(--acc)" : `color-mix(in oklab, var(--acc) ${Math.max(14, 62 - i * 5)}%, var(--card))`,
+            background: hot === it.key ? "var(--acc)" : `color-mix(in oklab, var(--acc) ${Math.max(34, 66 - i * 4)}%, var(--card))`,
           }}
         />
       ))}

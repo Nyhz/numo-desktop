@@ -1,10 +1,10 @@
 import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { dayNum } from "../../shared/dates.ts";
 import { splitMismatches } from "../../shared/engine/health.ts";
 import { ASSET_KIND_LABEL, type AssetKind } from "../../shared/types.ts";
-import { RANGES, backend, chooseSyncFolder, setDemo, setRange, syncDevices, syncFolder, useApp, type Derived, type RangeKey } from "../data/store.ts";
-import { num, seriesColor } from "../lib/format.ts";
+import { RANGES, backend, bringFromCloud, setDemo, setRange, cloudFolder, useApp, type Derived, type RangeKey } from "../data/store.ts";
+import { dateShort, num, seriesColor } from "../lib/format.ts";
 import { openDialog } from "../ui/dialogs.ts";
 import { Btn, Empty, Pills, toast } from "../ui/kit.tsx";
 import { useFlip } from "../ui/motion.ts";
@@ -48,14 +48,17 @@ export function PeriodPills() {
 }
 
 export function Welcome() {
-  const dir = useApp((s) => syncFolder(s));
-  const busy = useApp((s) => s.devices.busy);
-  // Un equipo recién instalado empieza vacío: la cartera de otro equipo llega al elegir aquí la misma carpeta compartida.
+  const dir = useApp((s) => cloudFolder(s));
+  const [busy, setBusy] = useState(false);
+  // Un equipo recién instalado empieza vacío: los datos de siempre llegan al elegir aquí la carpeta de la nube.
   const bring = async () => {
-    const res = dir ? await syncDevices() : await chooseSyncFolder();
+    setBusy(true);
+    const res = await bringFromCloud();
+    setBusy(false);
     if (!res.ok) return toast(res.error, { tone: "error" });
     if (!res.value) return;
-    toast(res.value.pulled ? `Sincronizado: ${res.value.pulled} registros traídos de tus otros equipos` : "En esa carpeta todavía no hay nada de otro equipo");
+    if (res.value.restored) return toast(`Datos recuperados de la copia del ${dateShort(res.value.restored.slice(5, 15))}. Desde ahora Numo se usa en este equipo.`);
+    toast("En esa carpeta todavía no hay ninguna copia. Si acabas de instalar tu servicio de nube, espera a que termine de bajarla.", { tone: "error" });
   };
   return (
     <Empty
@@ -68,7 +71,7 @@ export function Welcome() {
           <Btn onClick={() => openDialog({ kind: "import" })}>Importar un CSV</Btn>
           {backend.native && (
             <Btn onClick={() => void bring()} disabled={busy}>
-              {busy ? "Sincronizando…" : dir ? "Sincronizar ahora" : "Ya uso Numo en otro equipo"}
+              {busy ? "Recuperando…" : "Ya usaba Numo: recuperar mis datos"}
             </Btn>
           )}
           <Btn variant="ghost" onClick={() => setDemo(true)}>
@@ -78,10 +81,11 @@ export function Welcome() {
       }
     >
       Crea una cuenta por cada bróker o exchange y registra en ella tus compras, ventas y dividendos. Numo calcula el resto.
+      {backend.native && !dir && <span className="mt-2 block text-mute">Si cambias de ordenador, «Ya usaba Numo: recuperar mis datos» lo trae todo desde tu carpeta de la nube.</span>}
       {dir && (
         <span className="mt-3 block text-mute">
-          Este equipo ya sincroniza, pero en la carpeta compartida aún no hay nada de otro equipo. Elige esa misma carpeta en el otro (Ajustes → Sincronización entre equipos) y espera a que tu
-          servicio de nube la traiga aquí.
+          Este equipo ya tiene carpeta en la nube, pero en ella todavía no hay ninguna copia. Si esperabas encontrar tus datos, deja que tu servicio de nube termine de bajarla y vuelve a pulsar
+          «Ya usaba Numo: recuperar mis datos».
         </span>
       )}
     </Empty>
@@ -162,6 +166,23 @@ function useEdges() {
 }
 const grid: CSSProperties = { gridTemplateColumns: "var(--cols)" };
 
+/**
+ * Lo que necesita una fila que se abre al pulsarla para poder usarse con el
+ * teclado: recibe el foco con el tabulador y se abre con Intro o espacio.
+ */
+export const rowKeys = (open: (() => void) | undefined) =>
+  open
+    ? {
+        tabIndex: 0,
+        onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+          // Solo la fila: un botón de dentro responde por su cuenta.
+          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+          e.preventDefault();
+          open();
+        },
+      }
+    : {};
+
 export const THead = ({ children }: { children: ReactNode }) => (
   <div className="thead" style={grid} role="row">
     {children}
@@ -193,6 +214,8 @@ export const TRow = ({
     data-flip={flip}
     onClick={onClick}
     onMouseEnter={onMouseEnter}
+    onFocus={onMouseEnter}
+    {...rowKeys(onClick)}
   >
     {children}
   </div>

@@ -356,6 +356,12 @@ textarea,
     outline-offset: -1px;
     border-color: transparent;
   }
+  .field[aria-invalid="true"] {
+    border-color: var(--down);
+  }
+  .field[aria-invalid="true"]:focus {
+    outline-color: var(--down);
+  }
   .field::placeholder {
     color: var(--mute);
   }
@@ -391,6 +397,12 @@ textarea,
   }
   .trow.click:hover,
   .trow.hot {
+    background: var(--wash);
+  }
+  /* El foco del teclado va por dentro: la tarjeta de la tabla recorta lo que sobresale. */
+  .trow:focus-visible,
+  .rowfocus:focus-visible {
+    outline-offset: -2px;
     background: var(--wash);
   }
   .trow.linked {
@@ -438,6 +450,14 @@ html[data-private] .priv {
 }
 
 /* ── Diálogos ──────────────────────────────────────────────────────────── */
+
+/* Con la ventana al mínimo, las pestañas de la cabecera (Informes tiene cuatro,
+   y largas) se aprietan para que el botón de nueva operación no se salga. */
+@container (max-width: 1100px) {
+  #header-slot [role="radio"] {
+    padding-inline: 8px;
+  }
+}
 
 dialog {
   margin: auto;

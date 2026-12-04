@@ -223,6 +223,29 @@ export type ForeignFiling = {
   createdAt: string;
 };
 
+/**
+ * Las cifras fiscales de un ejercicio tal como quedaron al cerrarlo: los totales
+ * y, línea a línea, las ventas y los cobros. Con ellas se detecta después si un
+ * cambio (una operación editada, un arreglo en el cálculo) altera un año cerrado.
+ */
+export type ClosingFigures = {
+  totals: Record<string, number>;
+  /** Una línea por cada venta emparejada con su compra. `k` la identifica: operación de venta y orden del lote. */
+  gains: Array<{ k: string; name: string; qty: number; acq: string | null; cost: number; date: string; value: number; gain: number }>;
+  /** Una línea por dividendo o interés cobrado. `k` es la operación. */
+  income: Array<{ k: string; name: string; date: string; gross: number; src: number; home: number; net: number }>;
+};
+
+/** Ejercicio que el usuario da por cerrado. Su id es `cierre-AAAA`. */
+export type YearClosing = {
+  id: string;
+  year: number;
+  /** Cuándo se cerró (o se actualizó el cierre por última vez). */
+  closedAt: string;
+  figures: ClosingFigures;
+  createdAt: string;
+};
+
 /** [fecha, valor] */
 export type Point = [date: string, value: number];
 
@@ -242,6 +265,7 @@ export type AppState = {
   mortgageEvents: MortgageEvent[];
   valuations: PropertyValuation[];
   filings: ForeignFiling[];
+  closings: YearClosing[];
   lastSync: string | null;
 };
 

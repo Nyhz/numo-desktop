@@ -1,0 +1,59 @@
+[
+  {
+    "year": 2021,
+    "netGainEur": 147,
+    "pendingInEur": 0,
+    "usedEur": 0,
+    "offsetByIncomeEur": 0,
+    "expiredEur": 0,
+    "pendingOut": []
+  },
+  {
+    "year": 2022,
+    "netGainEur": -578.67,
+    "pendingInEur": 0,
+    "usedEur": 0,
+    "offsetByIncomeEur": 21.02,
+    "expiredEur": 0,
+    "pendingOut": [
+      {
+        "year": 2022,
+        "lossEur": 557.65,
+        "until": 2026
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "netGainEur": 269,
+    "pendingInEur": 557.65,
+    "usedEur": 312.13,
+    "offsetByIncomeEur": 0,
+    "expiredEur": 0,
+    "pendingOut": [
+      {
+        "year": 2022,
+        "lossEur": 245.52,
+        "until": 2026
+      }
+    ]
+  },
+  {
+    "year": 2024,
+    "netGainEur": 1618.9,
+    "pendingInEur": 245.52,
+    "usedEur": 245.52,
+    "offsetByIncomeEur": 0,
+    "expiredEur": 0,
+    "pendingOut": []
+  },
+  {
+    "year": 2025,
+    "netGainEur": 394,
+    "pendingInEur": 0,
+    "usedEur": 0,
+    "offsetByIncomeEur": 0,
+    "expiredEur": 0,
+    "pendingOut": []
+  }
+]

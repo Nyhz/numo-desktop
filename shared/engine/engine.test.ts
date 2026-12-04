@@ -78,6 +78,7 @@ const state = (over: Partial<AppState>): AppState => ({
   mortgageEvents: [],
   valuations: [],
   filings: [],
+  closings: [],
   lastSync: null,
   ...over,
 });

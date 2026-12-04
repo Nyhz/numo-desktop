@@ -8,47 +8,44 @@ const nf = (key: string, opts: Intl.NumberFormatOptions): Intl.NumberFormat => {
   return f;
 };
 
+/** Intl escribe el negativo con guion; aquí va el signo menos de verdad (−), el mismo que rotulan los gráficos. */
+const minus = (text: string): string => text.replace(/-/g, "−");
+
 const safe = (n: number) => (Number.isFinite(n) ? (Object.is(n, -0) || Math.abs(n) < 1e-9 ? 0 : n) : 0);
 
 /** 1.234,56 € */
 export const eur = (n: number, digits = 2): string =>
-  nf(`eur${digits}`, { style: "currency", currency: "EUR", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(safe(n));
+  minus(nf(`eur${digits}`, { style: "currency", currency: "EUR", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(safe(n)));
 
 /** +1.234,56 € / −1.234,56 € */
 export const eurSigned = (n: number, digits = 2): string =>
-  nf(`eurs${digits}`, { style: "currency", currency: "EUR", minimumFractionDigits: digits, maximumFractionDigits: digits, signDisplay: "exceptZero" }).format(safe(n));
+  minus(nf(`eurs${digits}`, { style: "currency", currency: "EUR", minimumFractionDigits: digits, maximumFractionDigits: digits, signDisplay: "exceptZero" }).format(safe(n)));
 
 export const money = (n: number, currency: string, digits = 2): string => {
   try {
-    return nf(`m${currency}${digits}`, { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(safe(n));
+    return minus(nf(`m${currency}${digits}`, { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(safe(n)));
   } catch {
     return `${num(n, digits, digits)} ${currency}`;
   }
 };
 
 /**
- * Precio unitario: todos los decimales que tenga, hasta 8, y nunca menos de 2
- * (222,641936 €, 10,50 €; hay criptomonedas que valen millonésimas).
+ * Decimales de un precio: dos, como cualquier importe (104,19 €). Por debajo de
+ * 1 se enseñan cuatro (0,3124 €), y por debajo de un céntimo hasta ocho, que hay
+ * criptomonedas que valen millonésimas y con cuatro saldrían como 0,0000 €.
  */
-export const price = (n: number, currency: string): string => {
-  try {
-    return nf(`pr${currency}`, { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 8 }).format(safe(n));
-  } catch {
-    return `${num(n, 8, 2)} ${currency}`;
-  }
+const priceDigits = (n: number): [min: number, max: number] => {
+  const a = Math.abs(n);
+  return a >= 1 || a === 0 ? [2, 2] : a >= 0.01 ? [4, 4] : [4, 8];
 };
 
-/**
- * Un precio calculado, no cotizado (coste medio por unidad): no tiene «sus»
- * decimales, así que se recorta a 4 (172,5383 €). Por debajo de 1 se dejan
- * hasta 8, que hay criptomonedas que cuestan millonésimas.
- */
-export const avgPrice = (n: number, currency: string): string => {
-  const max = Math.abs(n) >= 1 ? 4 : 8;
+/** Precio unitario de un activo, cotizado o calculado (coste medio por unidad). */
+export const price = (n: number, currency: string): string => {
+  const [min, max] = priceDigits(safe(n));
   try {
-    return nf(`ap${currency}${max}`, { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: max }).format(safe(n));
+    return minus(nf(`pr${currency}${min}${max}`, { style: "currency", currency, minimumFractionDigits: min, maximumFractionDigits: max }).format(safe(n)));
   } catch {
-    return `${num(n, max, 2)} ${currency}`;
+    return `${num(n, max, min)} ${currency}`;
   }
 };
 
@@ -87,7 +84,7 @@ export const ALL_COUNTRIES: string[] = (() => {
 
 /** Número con hasta `max` decimales (sin ceros de relleno salvo `min`). */
 export const num = (n: number, max = 4, min = 0): string =>
-  nf(`n${max}-${min}`, { minimumFractionDigits: min, maximumFractionDigits: max }).format(safe(n));
+  minus(nf(`n${max}-${min}`, { minimumFractionDigits: min, maximumFractionDigits: max }).format(safe(n)));
 
 /** Unidades de un activo: todos los decimales que tengan, hasta 8 (fondos y cripto vienen así). */
 export const units = (n: number): string => num(n, 8);
@@ -102,12 +99,12 @@ export const fxRate = (n: number): string => num(n, 8);
 /** Ratio → porcentaje: 0,1234 → 12,34 % */
 export const pct = (ratio: number, digits = PCT_MIN): string => {
   const d = Math.max(PCT_MIN, digits);
-  return nf(`p${d}`, { style: "percent", minimumFractionDigits: d, maximumFractionDigits: d }).format(safe(ratio));
+  return minus(nf(`p${d}`, { style: "percent", minimumFractionDigits: d, maximumFractionDigits: d }).format(safe(ratio)));
 };
 
 export const pctSigned = (ratio: number, digits = PCT_MIN): string => {
   const d = Math.max(PCT_MIN, digits);
-  return nf(`ps${d}`, { style: "percent", minimumFractionDigits: d, maximumFractionDigits: d, signDisplay: "exceptZero" }).format(safe(ratio));
+  return minus(nf(`ps${d}`, { style: "percent", minimumFractionDigits: d, maximumFractionDigits: d, signDisplay: "exceptZero" }).format(safe(ratio)));
 };
 
 /** Un número que ya está en tanto por ciento: 12,3456 → 12,35 % */
