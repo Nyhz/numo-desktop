@@ -293,6 +293,62 @@ check("informes: cambiar de ejercicio y de pestaña", async () => {
   }
 });
 
+check("resumen: el índice de la leyenda se cambia por otro, por un activo propio o por nada; el desglose cuadra", async () => {
+  await abrir("/");
+  const boton = page.locator('button[aria-haspopup="menu"][title^="Elegir con qué se compara"]');
+  const elegir = async (nombre) => {
+    await pulsar(boton, "el desplegable del índice");
+    await pulsar(page.getByRole("menuitemradio", { name: nombre }), `«${nombre}» en el desplegable del índice`);
+    await page.getByRole("menu").waitFor({ state: "detached" }).catch(() => assert.fail("el desplegable del índice no se cierra"));
+  };
+  const rotulo = () => boton.innerText().then((t) => t.trim());
+  assert((await rotulo()) === "MSCI World", "sin elegir nada, la rentabilidad no se compara con el MSCI World");
+  await elegir("S&P 500");
+  assert((await rotulo()) === "S&P 500", "la leyenda no cambia al S&P 500");
+  await elegir(/Bitcoin/);
+  assert((await rotulo()) === "Bitcoin", "no se puede comparar con un activo de la cartera");
+  await captura("resumen-frente-a-un-activo");
+  await elegir("Sin comparar");
+  assert((await rotulo()) === "Sin comparar", "no se puede dejar de comparar");
+  // Lo elegido se recuerda: sigue ahí aunque se cambie de modo y se vuelva.
+  await pulsar(page.getByRole("radio", { name: "Patrimonio" }), "el modo «Patrimonio»");
+  await pulsar(page.getByRole("radio", { name: "Rentabilidad" }), "el modo «Rentabilidad»");
+  assert((await rotulo()) === "Sin comparar", "lo elegido no se recuerda al cambiar de modo");
+  await elegir("MSCI World");
+  // El desglose de la ganancia: sus cuatro partes suman el total de la tarjeta.
+  const tarjeta = page.locator("section", { hasText: "De dónde viene la ganancia" }).last();
+  await ver(tarjeta, "la tarjeta «De dónde viene la ganancia»");
+  const cifra = (t) => Number(t.replace(/[^0-9,−-]/g, "").replace("−", "-").replace(",", "."));
+  const pie = (await tarjeta.locator('[role="row"]').last().innerText()).split("\n").map((t) => t.trim()).filter(Boolean);
+  assert(pie[0] === "Toda la cartera", "la tabla del desglose no acaba en «Toda la cartera»");
+  const [total, ...partes] = pie.slice(1).map(cifra).reverse();
+  assert(partes.length === 4 && Math.abs(partes.reduce((a, b) => a + b, 0) - total) < 0.03, `las partes del desglose (${partes.join(" + ")}) no suman el total (${total})`);
+  await revisar("Resumen");
+});
+
+check("plan: la proyección dibuja el margen y dice cuánto se podría retirar", async () => {
+  await abrir("/plan");
+  const tarjeta = page.locator("section", { hasText: "Proyección del patrimonio" }).last();
+  await ver(tarjeta, "la tarjeta de la proyección");
+  await tarjeta.scrollIntoViewIfNeeded();
+  const tabla = tarjeta.getByRole("table", { name: "La proyección en cada escenario" });
+  const cabeceras = () => tabla.getByRole("columnheader").allInnerTexts();
+  assert.deepEqual((await cabeceras()).map((t) => t.split(" · ")[0]), ["Pesimista", "Central", "Optimista"], "la proyección no enseña los tres escenarios");
+  const retirada = () => tabla.getByRole("row").nth(2).innerText();
+  let antes = await retirada();
+  assert(antes.startsWith("Podrías retirar al mes"), "falta la fila de lo que se podría retirar al mes");
+  await pulsar(tarjeta.getByRole("radio", { name: "4 %", exact: true }), "retirar el 4 %");
+  await hasta((t) => !document.body.innerText.includes(t), "cambiar el porcentaje de retirada no cambia la cifra", antes);
+  // Con un objetivo, la tabla dice cuándo se llega en cada escenario.
+  await tarjeta.getByLabel("Objetivo (opcional)").fill("300.000");
+  await ver(tabla.getByRole("row").nth(3), "la fila del objetivo en la proyección");
+  await captura("plan-proyeccion");
+  // Sin margen no hay más que una columna.
+  await tarjeta.getByLabel("Margen").fill("0");
+  await hasta(() => document.querySelectorAll('[role="table"][aria-label="La proyección en cada escenario"] [role="columnheader"]').length === 1, "con margen 0 siguen saliendo tres escenarios");
+  await revisar("Plan");
+});
+
 check("modo privado: P emborrona los importes y el patrón lo quita", async () => {
   await abrir("/");
   // Desenfoque de los importes a la vista: los que llevan .priv (styles.css los emborrona con <html data-private>).

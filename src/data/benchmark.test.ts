@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addDays, dayNum, isoOf } from "../../shared/dates.ts";
 import type { Point } from "../../shared/types.ts";
 import type { Meta, Op } from "./backend.ts";
-import { BENCH_FETCHED, BENCH_KEY, BENCHMARK, benchmarkReturns, exampleBenchmark, parseBenchmark, syncBenchmark } from "./benchmark.ts";
+import { BENCH_FETCHED, BENCH_KEY, BENCHMARK, BENCHMARKS, assetBenchmark, benchFetched, benchKey, benchmarkReturns, exampleBenchmark, parseBenchmark, parseChoice, syncBenchmark } from "./benchmark.ts";
 
 const days = (from: string, n: number) => Array.from({ length: n }, (_, k) => addDays(from, k));
 
@@ -169,6 +169,45 @@ describe("syncBenchmark", () => {
     expect(stored(await syncBenchmark(old, exchange(history, [], () => true, yahoo(history.slice(-6))), first, today))?.points).toEqual(history);
   });
 
+  it("otro índice de la lista se baja por su ISIN y se guarda aparte", async () => {
+    const sp = BENCHMARKS.find((b) => b.id === "sp-500")!;
+    const urls: string[] = [];
+    const get = async (url: string) => {
+      urls.push(url);
+      if (!url.includes(`XETR:${sp.isin}`)) throw new Error("HTTP 404");
+      const q = new URL(url).searchParams;
+      const hit = history.filter(([d]) => bar(d) >= +q.get("from")! && bar(d) <= +q.get("to")!);
+      return JSON.stringify(hit.length ? { s: "ok", t: hit.map(([d]) => bar(d)), c: hit.map(([, v]) => v) } : { s: "no_data" });
+    };
+    // Lo guardado del MSCI World ni se mira ni se toca.
+    const world = { [BENCH_KEY]: JSON.stringify({ from: "2025-02-23", points: history }), [BENCH_FETCHED]: new Date(`${today}T08:00:00`).toISOString() };
+    const meta = metaOf(await syncBenchmark(world, get, first, today, sp));
+    expect(urls.length).toBeGreaterThan(0);
+    expect(Object.keys(meta).sort()).toEqual([benchKey("sp-500"), benchFetched("sp-500")].sort());
+    expect(parseBenchmark(meta[benchKey("sp-500")])).toEqual({ from: "2025-02-23", points: history });
+  });
+
+  it("si la cartera es anterior al ETF, vale desde su primera sesión aunque tarde unos días", async () => {
+    const em = BENCHMARKS.find((b) => b.id === "emergentes")!;
+    const xetra = (rows: Point[]) => async (url: string) => {
+      if (!url.includes(`XETR:${em.isin}`)) throw new Error("HTTP 404");
+      const q = new URL(url).searchParams;
+      const hit = rows.filter(([d]) => bar(d) >= +q.get("from")! && bar(d) <= +q.get("to")!);
+      return JSON.stringify(hit.length ? { s: "ok", t: hit.map(([d]) => bar(d)), c: hit.map(([, v]) => v) } : { s: "no_data" });
+    };
+    // Primera sesión tres semanas después de la fecha de lanzamiento que tiene apuntada.
+    const rows = closes(addDays(em.since, 21), today);
+    const meta = metaOf(await syncBenchmark({}, xetra(rows), "2005-01-10", today, em));
+    expect(parseBenchmark(meta[benchKey(em.id)])).toEqual({ from: em.since, points: rows });
+    // Y al día siguiente lo guardado se da por bueno: solo repasa los últimos días.
+    const urls: string[] = [];
+    const again = async (url: string) => (urls.push(url), xetra(rows)(url));
+    await syncBenchmark({ ...meta, [benchFetched(em.id)]: "2026-11-23T09:00:00.000Z" }, again, "2005-01-10", today, em);
+    expect(urls).toHaveLength(1);
+    // Si lo que falta es mucho más, es que el histórico no ha llegado entero.
+    await expect(syncBenchmark({}, xetra(closes(addDays(em.since, 200), today)), "2005-01-10", today, em)).rejects.toThrow();
+  });
+
   it("lo guardado con huecos no se da por bueno", async () => {
     const holed = [...history.slice(0, 100), ...history.slice(160)];
     const old = { [BENCH_KEY]: JSON.stringify({ from: "2025-02-23", points: holed }), [BENCH_FETCHED]: new Date(`${today}T08:00:00`).toISOString() };
@@ -212,5 +251,42 @@ describe("exampleBenchmark", () => {
     const yearly = (pts.at(-1)![1] / pts[0]![1]) ** (1 / 10) - 1;
     expect(yearly).toBeGreaterThan(0);
     expect(yearly).toBeLessThan(0.2);
+  });
+});
+
+describe("con qué se compara", () => {
+  it("entiende lo guardado y, si no, vuelve al MSCI World", () => {
+    expect(parseChoice("idx:sp-500")).toEqual({ kind: "index", def: BENCHMARKS.find((b) => b.id === "sp-500") });
+    expect(parseChoice("asset:abc-123")).toEqual({ kind: "asset", assetId: "abc-123" });
+    expect(parseChoice("none")).toEqual({ kind: "none" });
+    for (const raw of [undefined, null, "", "idx:no-existe", "asset:", "otra cosa"]) expect(parseChoice(raw)).toEqual({ kind: "index", def: BENCHMARK });
+  });
+
+  it("los índices de la lista no se repiten y cotizan en euros", () => {
+    for (const key of ["id", "label", "isin", "symbol"] as const) expect(new Set(BENCHMARKS.map((b) => b[key])).size).toBe(BENCHMARKS.length);
+    expect(BENCHMARKS.every((b) => b.currency === "EUR" && /^[A-Z]{2}[A-Z0-9]{10}$/.test(b.isin) && /^\d{4}-\d{2}-\d{2}$/.test(b.since))).toBe(true);
+    expect(BENCHMARKS[0]).toBe(BENCHMARK);
+  });
+
+  it("un activo propio se compara en euros, con el cambio de cada día", () => {
+    const prices: Point[] = [
+      ["2026-11-02", 100],
+      ["2026-11-03", 0],
+      ["2026-11-04", 110],
+    ];
+    const fx = (_: string, day: number) => (day === dayNum("2026-11-02") ? 1.25 : 2);
+    expect(assetBenchmark(prices, "EUR", fx)).toEqual([prices[0], prices[2]]);
+    expect(assetBenchmark(prices, "USD", fx)).toEqual([
+      ["2026-11-02", 80],
+      ["2026-11-04", 55],
+    ]);
+    expect(assetBenchmark(undefined, "USD", fx)).toEqual([]);
+  });
+
+  it("en la cartera de ejemplo cada índice tiene su curva", () => {
+    const [a, b] = [exampleBenchmark("2026-01-01", "2026-11-24", "msci-world"), exampleBenchmark("2026-01-01", "2026-11-24", "sp-500")];
+    expect(a).toEqual(exampleBenchmark("2026-01-01", "2026-11-24"));
+    expect(b).toHaveLength(a.length);
+    expect(b).not.toEqual(a);
   });
 });

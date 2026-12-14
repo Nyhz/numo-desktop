@@ -175,8 +175,19 @@ export function bandModel(
   };
 }
 
-/** Áreas apiladas desde cero: el reparto a lo largo del tiempo. */
-export function stackModel(o: Common & { series: Array<{ label: string; color: string; values: ArrayLike<number> }>; format: (v: number) => string }): HeroModel {
+/**
+ * Áreas apiladas desde cero: el reparto a lo largo del tiempo.
+ * `band` y `lines` no se apilan, son totales: una franja entre dos series (el
+ * margen de una proyección) y líneas de referencia (un objetivo, lo ahorrado).
+ */
+export function stackModel(
+  o: Common & {
+    series: Array<{ label: string; color: string; values: ArrayLike<number> }>;
+    format: (v: number) => string;
+    band?: { low: ArrayLike<number>; high: ArrayLike<number>; color: string; labels: [low: string, high: string] };
+    lines?: Array<{ label: string; color: string; values: ArrayLike<number>; dash?: string }>;
+  },
+): HeroModel {
   const pre = frame(o.dates, 0, 1, o.axis, true);
   const m = o.series.length;
   const cum: number[][] = Array.from({ length: m + 1 }, () => []);
@@ -188,10 +199,18 @@ export function stackModel(o: Common & { series: Array<{ label: string; color: s
       cum[k + 1]!.push(acc);
     });
   });
-  const f = frame(o.dates, 0, Math.max(1, ...cum[m]!), o.axis, true);
+  const pick = (values: ArrayLike<number>) => pre.idx.map((i) => values[i] ?? 0);
+  const band = o.band ? { low: pick(o.band.low), high: pick(o.band.high) } : null;
+  const lines = (o.lines ?? []).map((l) => pick(l.values));
+  const f = frame(o.dates, 0, Math.max(1, ...cum[m]!, ...(band?.high ?? []), ...lines.flat()), o.axis, true);
   const layers: Layer[] = [];
   // Relleno suave y, por arriba, la línea de su color: como el resto de gráficos, sin bloques opacos.
   for (let k = 0; k < m; k++) layers.push({ d: `${f.path(cum[k + 1]!)}${f.back(cum[k]!)}Z`, fill: o.series[k]!.color, opacity: 0.26 });
+  if (band && o.band) {
+    layers.push({ d: `${f.path(band.high)}${f.back(band.low)}Z`, fill: o.band.color, opacity: 0.13 });
+    for (const edge of [band.low, band.high]) layers.push({ d: f.path(edge), stroke: o.band.color, width: 1, opacity: 0.55 });
+  }
+  lines.forEach((v, k) => layers.push({ d: f.path(v), stroke: o.lines![k]!.color, width: 1.1, dash: o.lines![k]!.dash }));
   for (let k = 1; k <= m; k++) layers.push({ d: f.path(cum[k]!), stroke: o.series[k - 1]!.color, width: 1.5, main: k === m });
   return {
     n: f.n,
@@ -200,7 +219,12 @@ export function stackModel(o: Common & { series: Array<{ label: string; color: s
     priv: !!o.priv,
     xl: f.xl,
     lane: o.lane ? buildLane(f, o.dates.length, o.lane) : null,
-    rowsAt: (k) => o.series.map((s) => ({ color: s.color, label: s.label, value: o.format(s.values[f.idx[k]!] ?? 0), priv: o.priv })).reverse(),
+    rowsAt: (k) => [
+      ...(band && o.band ? [{ color: o.band.color, label: o.band.labels[1], value: o.format(band.high[k]!), priv: o.priv }] : []),
+      ...o.series.map((s) => ({ color: s.color, label: s.label, value: o.format(s.values[f.idx[k]!] ?? 0), priv: o.priv })).reverse(),
+      ...(band && o.band ? [{ color: o.band.color, label: o.band.labels[0], value: o.format(band.low[k]!), priv: o.priv }] : []),
+      ...lines.map((v, j) => ({ color: o.lines![j]!.color, label: o.lines![j]!.label, value: o.format(v[k]!), priv: o.priv })),
+    ],
     dotsAt: (k) =>
       cum
         .slice(1)
@@ -434,14 +458,18 @@ export function HeroChart({
   );
 }
 
-/** Leyenda con el valor de cada serie, a la derecha de la cifra principal. */
-export function HeroLegend({ rows }: { rows: Row[] }) {
+/**
+ * Leyenda con el valor de cada serie, a la derecha de la cifra principal.
+ * `labels`: lo que va en lugar del nombre de una fila (por su posición), cuando es
+ * algo más que un texto: el desplegable del índice con el que se compara.
+ */
+export function HeroLegend({ rows, labels }: { rows: Row[]; labels?: Record<number, ReactNode> }) {
   return (
     <div className="flex min-w-[210px] flex-col gap-[3px] pb-1 text-[12.5px]">
       {rows.map((r, i) => (
         <div key={i} className="flex items-center gap-2">
           <Swatch color={r.color} />
-          <span className="flex-1 text-ink2">{r.label}</span>
+          <span className="min-w-0 flex-1 text-ink2">{labels?.[i] ?? r.label}</span>
           <span className={`font-medium ${r.priv ? "priv" : ""}`}>{r.value}</span>
         </div>
       ))}

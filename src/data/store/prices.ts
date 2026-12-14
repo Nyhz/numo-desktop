@@ -5,10 +5,10 @@ import { useMemo } from "react";
 import { todayIso } from "../../../shared/dates.ts";
 import type { AppState, Point } from "../../../shared/types.ts";
 import { type Op } from "../backend.ts";
-import { BENCH_KEY, exampleBenchmark, parseBenchmark, syncBenchmark } from "../benchmark.ts";
+import { assetBenchmark, benchKey, exampleBenchmark, parseBenchmark, parseChoice, syncBenchmark } from "../benchmark.ts";
 import { fxOn, indexaStatus, syncMarket } from "../market.ts";
 import { backend, commit, current, fail, isExample, message, ok, s, set, useApp, type Result } from "./core.ts";
-import { heldAssets } from "./derived.ts";
+import { heldAssets, type Derived } from "./derived.ts";
 
 let running: Promise<void> | null = null;
 
@@ -77,38 +77,74 @@ export async function ecbRate(currency: string, date: string): Promise<{ rate: n
 }
 
 // ── Índice de referencia ───────────────────────────────────────────────────
-// Sus cierres van en `meta` (no son precios de un activo) y se
-// bajan en segundo plano cuando el gráfico los pide, como mucho una vez al día.
+// Con qué se compara la rentabilidad lo elige el usuario en el gráfico: un índice
+// de la lista, uno de sus activos o nada. Los cierres de un índice van en `meta`
+// (no son precios de un activo) y se bajan en segundo plano cuando el gráfico los
+// pide, como mucho una vez al día. Un activo propio no descarga nada.
 
 let benching = false;
-let benchFailedAt = 0;
+const benchFailedAt = new Map<string, number>();
 
-/** Descarga el índice si falta o es de otro día. No avisa de nada: si falla, el gráfico sale sin él. */
+/** Cambia con qué se compara («idx:<índice>», «asset:<activo>» o «none») y lo recuerda. */
+export function setBenchmark(choice: string): void {
+  localStorage.setItem("numo.indice", JSON.stringify(choice));
+  set({ bench: choice });
+  ensureBenchmark();
+}
+
+/** Descarga el índice elegido si falta o es de otro día. No avisa de nada: si falla, el gráfico sale sin él. */
 export function ensureBenchmark(): void {
+  const choice = parseChoice(s.bench);
+  if (choice.kind !== "index") return;
+  const { def } = choice;
   const { state, meta } = s.loaded;
   // Tras un fallo (sin red, la bolsa caída) no se insiste hasta pasados diez minutos.
-  if (isExample() || benching || s.info?.smoke || !state.txs.length || Date.now() - benchFailedAt < 600_000) return;
+  if (isExample() || benching || s.info?.smoke || !state.txs.length || Date.now() - (benchFailedAt.get(def.id) ?? 0) < 600_000) return;
   const today = todayIso();
   const first = state.txs.reduce((m, t) => (t.date < m ? t.date : m), today);
   benching = true;
-  syncBenchmark(meta, backend.httpGet, first, today)
+  syncBenchmark(meta, backend.httpGet, first, today, def)
     .then(commit)
     .catch(() => {
-      benchFailedAt = Date.now();
+      benchFailedAt.set(def.id, Date.now());
     })
     .finally(() => {
       benching = false;
+      // Si mientras tanto se eligió otro índice, ahora le toca a ese.
+      const now = parseChoice(s.bench);
+      if (now.kind === "index" && now.def.id !== def.id) ensureBenchmark();
     });
 }
 
+export type BenchmarkView = {
+  /** Lo elegido, tal como se guarda. */
+  choice: string;
+  /** Cómo se llama en la leyenda; null si no se compara con nada. */
+  label: string | null;
+  /** Sus cierres en euros, o null si (todavía) no los hay. */
+  points: Point[] | null;
+};
+
 /**
- * Cierres del índice para un gráfico que empieza en `from`, o null si (todavía) no
- * los hay. En la cartera de ejemplo son inventados y no se guardan en ningún sitio.
+ * Con qué se compara un gráfico que empieza en `from`. En la cartera de ejemplo los
+ * índices son inventados y no se guardan en ningún sitio.
  */
-export function useBenchmark(from: string | null): Point[] | null {
+export function useBenchmark(from: string | null, d: Derived): BenchmarkView {
   const example = useApp((x) => isExample(x));
-  const raw = useApp((x) => x.loaded.meta[BENCH_KEY]);
-  return useMemo(() => (!from ? null : example ? exampleBenchmark(from, todayIso()) : (parseBenchmark(raw)?.points ?? null)), [example, raw, from]);
+  const raw = useApp((x) => x.bench);
+  const choice = useMemo(() => parseChoice(raw), [raw]);
+  const stored = useApp((x) => (choice.kind === "index" ? x.loaded.meta[benchKey(choice.def.id)] : undefined));
+  return useMemo(() => {
+    if (choice.kind === "index") {
+      const points = !from ? null : example ? exampleBenchmark(from, todayIso(), choice.def.id) : (parseBenchmark(stored)?.points ?? null);
+      return { choice: `idx:${choice.def.id}`, label: choice.def.label, points };
+    }
+    const asset = choice.kind === "asset" ? d.assets.get(choice.assetId) : undefined;
+    // Un activo que ya no existe: como si no se hubiera elegido nada.
+    if (!asset) return { choice: "none", label: null, points: null };
+    const points = assetBenchmark(d.state.prices[asset.id], asset.currency, (ccy, day) => d.ledger.market.fx(ccy, day));
+    return { choice: `asset:${asset.id}`, label: asset.name, points: points.length ? points : null };
+  }, [choice, example, stored, from, d.assets, d.state.prices, d.ledger]);
 }
 
 // ── Conexiones (claves de servicios) ───────────────────────────────────────

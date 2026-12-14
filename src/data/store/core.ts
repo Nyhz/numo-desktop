@@ -7,6 +7,7 @@ import type { ZodError } from "zod";
 import { todayIso } from "../../../shared/dates.ts";
 import { firstIssue } from "../../../shared/schema.ts";
 import { EMPTY_STATE, reduce, type AppInfo, type Backend, type BackupStatus, type Loaded, type Op } from "../backend.ts";
+import { DEFAULT_CHOICE } from "../benchmark.ts";
 import { browserBackend } from "../browser.ts";
 import { makeDemo } from "../demo.ts";
 import { type SyncIssue, type SyncProgress } from "../market.ts";
@@ -47,6 +48,8 @@ export type S = {
   /** Cuentas elegidas; null = todas. */
   scope: string[] | null;
   range: RangeKey;
+  /** Con qué se compara la rentabilidad: «idx:<índice>», «asset:<activo>» o «none» (ver `benchmark.ts`). */
+  bench: string;
   syncing: boolean;
   /** Qué activo se está actualizando y cuántos van, mientras dura la descarga. */
   progress: SyncProgress | null;
@@ -76,6 +79,7 @@ export let s: S = {
   demo: null,
   scope: null,
   range: saved<RangeKey>("numo.range", "1A"),
+  bench: saved<string>("numo.indice", DEFAULT_CHOICE),
   syncing: false,
   progress: null,
   update: { status: "idle", version: null, notes: "", progress: 0, error: null, checkedAt: null, hidden: false },

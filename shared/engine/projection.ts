@@ -21,3 +21,22 @@ export function monthsToReach(values: ArrayLike<number>, goal: number): number |
   for (let m = 0; m < values.length; m++) if (values[m]! >= goal) return m;
   return null;
 }
+
+/**
+ * La misma cuenta con tres rentabilidades: la dada y un margen de puntos por
+ * debajo y por encima. No son probabilidades: es lo que saldría si el mercado
+ * diera algo menos o algo más de lo supuesto, año tras año.
+ */
+export type Scenario = { key: "low" | "mid" | "high"; annualPct: number; values: number[] };
+
+export function projectScenarios(start: number, monthly: number, annualPct: number, marginPts: number, months: number): Scenario[] {
+  const one = (key: Scenario["key"], pct: number): Scenario => ({ key, annualPct: pct, values: projectPortfolio(start, monthly, pct, months) });
+  const mid = one("mid", annualPct);
+  return marginPts > 0 ? [one("low", annualPct - marginPts), mid, one("high", annualPct + marginPts)] : [mid];
+}
+
+/**
+ * Lo que se podría retirar al mes de una cartera sacando cada año un porcentaje
+ * fijo de lo que vale al empezar (la «regla del 4 %» y sus variantes prudentes).
+ */
+export const monthlyWithdrawal = (portfolio: number, yearlyPct: number): number => (Math.max(0, portfolio) * yearlyPct) / 100 / 12;

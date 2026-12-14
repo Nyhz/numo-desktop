@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { isoOf } from "../../shared/dates.ts";
+import { attribution } from "../../shared/engine/attribution.ts";
 import { equitySeries, viewProperties } from "../../shared/engine/realestate.ts";
 import { monthlyReturns, netInvested, periodStats, returnIndex, sessionChange, totalsIn } from "../../shared/engine/timeline.ts";
 import { HeroChart, HeroLegend, bandModel, lineModel, stackModel, type HeroModel, type Row } from "../charts/hero.tsx";
 import { DrawdownCard } from "../charts/drawdown.tsx";
 import { MonthHeatmap, RepartoRing, ReturnBars, treeGroups, type TreeItem } from "../charts/viz.tsx";
-import { BENCHMARK, benchmarkReturns } from "../data/benchmark.ts";
-import { ensureBenchmark, rangeBase, useApp, useBenchmark, useInvested, type Derived } from "../data/store.ts";
+import { benchmarkReturns } from "../data/benchmark.ts";
+import { ensureBenchmark, rangeBase, setBenchmark, useApp, useBenchmark, useInvested, type Derived } from "../data/store.ts";
 import { dateShort, eur, eurAxis, eurSigned, num, pctSigned, seriesColor } from "../lib/format.ts";
 import { openDialog } from "../ui/dialogs.ts";
 import { usePrivate } from "../ui/privacy.ts";
 import { BigMoney, Btn, Card, Empty, HeaderSlot, Money, Num, Pills, Priv, toneOf } from "../ui/kit.tsx";
 import { KIND_ORDER, PeriodPills, RANGE_SHORT, Welcome, kindColor, kindLabel } from "./common.tsx";
+import { BenchPicker } from "./BenchPicker.tsx";
+import { GainSources } from "./GainSources.tsx";
 
 type Mode = "valor" | "pat" | "cuenta" | "tipo" | "rent";
 /**
@@ -193,9 +196,9 @@ export function Resumen() {
   /** Hay patrimonio además de la cartera. */
   const net = withHomes || !!reserve;
   const mode: Mode = picked === "pat" && !net ? "valor" : picked;
-  // El índice con el que se compara la rentabilidad se baja al abrir ese modo, sin esperar por él.
-  const bench = useBenchmark(tl.n ? isoOf(tl.start) : null);
-  // También lo usa el mes a mes (cada año frente al índice): se pide siempre, como mucho una vez al día.
+  // Con qué se compara la rentabilidad: un índice (que se baja sin esperar por él, como mucho
+  // una vez al día), uno de los activos de la cartera o nada. Se elige en la leyenda del gráfico.
+  const bench = useBenchmark(tl.n ? isoOf(tl.start) : null, d);
   useEffect(() => {
     ensureBenchmark();
   }, [tl.start, d.today]);
@@ -246,8 +249,8 @@ export function Resumen() {
       const off = dates.length - ret.length;
       const shown = dates.slice(off);
       // El índice, sobre las mismas fechas y con la misma base; si no lo hay, la línea sola.
-      const index = bench && benchmarkReturns(bench, shown);
-      return lineModel({ dates: shown, values: ret, label: "Rentabilidad acumulada", format: (v) => pctSigned(v / 100, 2), axis: (v) => `${num(v, 0)} %`, zero: true, lane: (a, b) => lane(a + off, b + off), compare: index ? { label: BENCHMARK.label, values: index } : undefined });
+      const index = bench.points && benchmarkReturns(bench.points, shown);
+      return lineModel({ dates: shown, values: ret, label: "Rentabilidad acumulada", format: (v) => pctSigned(v / 100, 2), axis: (v) => `${num(v, 0)} %`, zero: true, lane: (a, b) => lane(a + off, b + off), compare: index && bench.label ? { label: bench.label, values: index } : undefined });
     }
     if (mode === "pat") {
       return stackModel({
@@ -312,6 +315,8 @@ export function Resumen() {
   const currencies = useMemo(() => treeGroups(currencyItems(d)), [d]);
   const session = useMemo(() => sessionChange(d.positions), [d.positions]);
   const months = useMemo(() => monthlyReturns(tl), [tl]);
+  // De dónde viene la ganancia del periodo elegido: la misma cifra de la cabecera, repartida.
+  const sources = useMemo(() => (view ? attribution(d.ledger, d.state, d.scope, tl, view.from, view.to) : null), [d.ledger, d.state, d.scope, tl, view]);
 
   // Con el cursor sobre el gráfico, la variación de debajo de la cifra es la del periodo
   // hasta ese día, no la del periodo entero: así cuadra con la cifra que se está viendo.
@@ -338,7 +343,13 @@ export function Resumen() {
   const reserveAt = view.R[at]!;
   const unrealized = d.positions.reduce((s, p) => s + p.unrealizedEur, 0);
   const cost = d.positions.reduce((s, p) => s + p.costEur, 0);
-  const legend = model ? model.rowsAt(hover ? Math.min(hover.k, model.n - 1) : model.n - 1) : [];
+  const series = model ? model.rowsAt(hover ? Math.min(hover.k, model.n - 1) : model.n - 1) : [];
+  // En «Rentabilidad» la segunda fila de la leyenda es con qué se compara, y su nombre es un
+  // desplegable. Está siempre, también sin datos (aún no se han bajado, no llegan tan atrás o
+  // no se compara con nada): si no, no habría dónde elegir.
+  const comparing = mode === "rent" && series.length > 0;
+  const legend = comparing && series.length === 1 ? [...series, { color: "var(--mute)", label: bench.label ?? "Sin comparar", value: bench.label ? "—" : "" }] : series;
+  const picker = comparing ? { 1: <BenchPicker value={bench.choice} label={bench.label} assets={d.positions.map((p) => p.asset)} onPick={setBenchmark} /> } : undefined;
 
   return (
     <div className="screen flex flex-col gap-5">
@@ -409,7 +420,7 @@ export function Resumen() {
               />
             )}
           </div>
-          <HeroLegend rows={legend} />
+          <HeroLegend rows={legend} labels={picker} />
         </div>
         <HeroChart
           model={model}
@@ -468,6 +479,8 @@ export function Resumen() {
         >
           <MonthHeatmap months={months} />
         </Card>
+
+        {sources && <GainSources data={sources} period={RANGE_SHORT[range]} onOpen={(id) => go(`/activo/${id}`)} />}
       </div>
     </div>
   );

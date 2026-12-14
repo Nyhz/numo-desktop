@@ -26,9 +26,9 @@ Numo lleva la cuenta de lo que tienes y de cómo te va, con los datos guardados 
 
 - **Todas tus cuentas juntas.** Brókers, bancos, fondos y exchanges, en varias divisas, con el efectivo de cada una.
 - **Patrimonio neto de verdad.** La cartera, tu fondo de emergencia y lo que ya es tuyo de tus inmuebles, y cómo ha evolucionado.
-- **Rentabilidad sin trampas.** Ponderada por tiempo y TIR anualizada, mes a mes, por posición y frente al MSCI World; y el riesgo que la acompaña: caída desde máximos, volatilidad y peor día.
+- **Rentabilidad sin trampas.** Ponderada por tiempo y TIR anualizada, mes a mes, por posición y frente al índice que elijas (MSCI World, MSCI ACWI, S&P 500, Euro Stoxx 50, emergentes o uno de tus activos); de dónde viene la ganancia (precio, divisa, dividendos y comisiones); y el riesgo que la acompaña: caída desde máximos, volatilidad y peor día.
 - **Precios al día sin pagar por ellos.** Acciones, ETF, fondos y criptomonedas se actualizan solos desde sus bolsas y gestoras; los tipos de cambio, del BCE.
-- **Un plan de inversión.** Bloques con su peso objetivo, cuánto te alejas de él, dónde poner la próxima aportación y una proyección de a dónde llegarías.
+- **Un plan de inversión.** Bloques con su peso objetivo, cuánto te alejas de él, dónde poner la próxima aportación y una proyección de a dónde llegarías, con un margen por si el mercado da algo menos o algo más, y cuánto podrías retirar al mes al llegar.
 - **Tu vivienda y su hipoteca.** Cuánto es ya tuyo, cuánto llevas pagado y en qué, y el cuadro año a año con revisiones del tipo.
 - **Los papeles de Hacienda.** Ventas emparejadas por FIFO, dividendos e intereses con sus retenciones, posiciones a cierre de ejercicio y pérdidas pendientes de compensar; todo exportable a Excel y CSV. Y si tienes que presentar los modelos 720 y 721 (bienes y criptomonedas en el extranjero), te avisa.
 - **Modo privado.** Un clic (o la tecla `P`) emborrona importes y unidades para enseñar la app sin enseñar cuánto hay.
@@ -70,10 +70,10 @@ A partir de ahí **la app se actualiza sola**: al abrirla comprueba si hay una v
 
 | Pantalla | Qué responde |
 |---|---|
-| Resumen | Tu patrimonio neto (la cartera, el fondo de emergencia y lo que ya es tuyo de los inmuebles), cuánto has puesto y cuánto ha ganado; qué tienes (por tipo, todo el patrimonio) y en qué divisas está la cartera. |
+| Resumen | Tu patrimonio neto (la cartera, el fondo de emergencia y lo que ya es tuyo de los inmuebles), cuánto has puesto y cuánto ha ganado; qué tienes (por tipo, todo el patrimonio) y en qué divisas está la cartera; la rentabilidad frente al índice que elijas y de dónde viene la ganancia del periodo, en total y posición a posición. |
 | Posiciones | Qué tienes, cuánto pesa cada cosa y cuánto gana o pierde; se descarga en PDF (con gráficos), Excel o CSV. |
 | Operaciones | El libro de operaciones y el flujo de efectivo; importar y exportar. |
-| Plan | Cuánto te alejas de tu reparto objetivo, dónde poner la próxima aportación y a dónde llegarías con una aportación y una rentabilidad dadas. |
+| Plan | Cuánto te alejas de tu reparto objetivo, dónde poner la próxima aportación y a dónde llegarías con una aportación y una rentabilidad dadas: tres escenarios y lo que podrías retirar al mes en cada uno. |
 | Inmuebles | Cuánto es ya tuyo, cuánto llevas pagado y en qué, y cuánto queda. |
 | Informes | Lo que pide Hacienda por ejercicio: ventas emparejadas, rendimientos, posiciones a cierre y pérdidas pendientes de compensar. En «Bienes en el extranjero», si toca presentar los modelos 720 y 721. |
 | Activos | Lo que tienes en cartera: de qué día es cada precio, de dónde sale y qué no se está actualizando. Lo que vendes entero se archiva solo (conserva su historia, pero sale de la lista y deja de actualizarse) y vuelve al comprarlo. |
@@ -92,6 +92,9 @@ Una idea manda sobre todo lo demás: **solo se guarda lo que tú registras** (cu
 - **Traspasos** entre fondos: no son una venta; el destino hereda fecha y coste de adquisición.
 - **Splits**: las operaciones se registran tal como se ejecutaron; las unidades se ajustan solas.
 - **Rentabilidad**: TWR (ponderada por tiempo) para el porcentaje y TIR anualizada (ponderada por dinero).
+- **Índice de referencia**: en el Resumen, modo «Rentabilidad», el nombre del índice en la leyenda es un desplegable. Los índices se siguen con un ETF de acumulación que cotiza en euros en Xetra (dividendos dentro, como en tu rentabilidad); a la bolsa solo viaja el ISIN de ese ETF. También puedes comparar con uno de tus activos (con los precios que ya hay guardados, sin descargar nada) o no comparar. Se recuerda en el equipo.
+- **De dónde viene la ganancia**: la ganancia del periodo elegido, repartida en precio (lo que han subido o bajado los activos en su propia divisa), divisa (lo que ha puesto o quitado el cambio frente al euro), dividendos e intereses (netos de retención) y comisiones. Las cuatro partes suman la ganancia del periodo. Un fondo o un ETF que cotiza en euros no tiene efecto divisa aunque invierta fuera: el cambio llega ya dentro de su precio.
+- **Proyección**: una cuenta, no una predicción. El margen repite la cuenta con esos puntos de rentabilidad de menos y de más cada año (no es una probabilidad, ni una simulación). Lo que «podrías retirar al mes» es el 3 %, el 3,5 % o el 4 % anual de la cartera, entre doce: no cuenta los inmuebles ni el fondo de emergencia, ni impuestos.
 - **Precios**: cada activo tiene una fuente, todas gratuitas y sin cupo diario. Los cotizados se piden a su propia bolsa: Deutsche Börse (Xetra, por ISIN), BME (Madrid, por ISIN) y Nasdaq (EE. UU., por ticker); los fondos, a fundinfo (por ISIN); las criptomonedas, a Binance; el plan o la cartera de Indexa Capital, a su API con tu token de solo lectura. Si la fuente de un activo falla, o responde pero va con retraso (ya hay sesiones cerradas después de su último precio), se usa un respaldo (Yahoo Finance para cotizados, Financial Times para fondos) y queda anotado. También se puede elegir Yahoo, Financial Times o precio manual. Se actualizan al abrir la app (si han pasado más de 6 horas) para todos los activos dados de alta, con o sin posición. Al añadir un activo se comprueba que su fuente da precio; cada fallo queda anotado por activo y se ve en Activos. Cambiar un activo de fuente conserva su histórico.
 - **Token de Indexa**: se pone en Ajustes → Conexiones. Se guarda en la base de datos local. Va dentro de las copias automáticas (también las de la carpeta de la nube), no en la que se guarda a mano.
 - **Cierre de ejercicio**: cuando ya has presentado la declaración de un año, Informes → «Cerrar ejercicio» guarda sus cifras y el informe en Excel. Desde entonces, cambiar una operación de ese año pide confirmación, y si las cifras dejan de coincidir con las del cierre (por una edición o por una versión nueva de la app), Numo lo avisa y enseña la diferencia.

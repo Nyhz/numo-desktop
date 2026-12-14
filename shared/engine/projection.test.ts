@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { monthsToReach, projectPortfolio, projectionDates } from "./projection.ts";
+import { monthlyWithdrawal, monthsToReach, projectPortfolio, projectScenarios, projectionDates } from "./projection.ts";
 
 describe("proyección del patrimonio", () => {
   it("sin rentabilidad, solo suma las aportaciones", () => {
@@ -22,5 +22,23 @@ describe("proyección del patrimonio", () => {
     expect(monthsToReach(v, 1450)).toBe(5);
     expect(monthsToReach(v, 1_000_000)).toBeNull();
     expect(projectionDates("2026-01-31", 2)).toEqual(["2026-01-31", "2026-02-28", "2026-03-31"]);
+  });
+
+  it("los escenarios son la misma cuenta con un margen por debajo y por encima", () => {
+    const [low, mid, high] = projectScenarios(120_000, 800, 5, 2, 240);
+    expect([low!.annualPct, mid!.annualPct, high!.annualPct]).toEqual([3, 5, 7]);
+    expect(mid!.values).toEqual(projectPortfolio(120_000, 800, 5, 240));
+    // A 20 años: unos 478.000, 643.000 y 870.000 €.
+    expect(Math.round(low!.values[240]! / 1000)).toBe(478);
+    expect(Math.round(mid!.values[240]! / 1000)).toBe(643);
+    expect(Math.round(high!.values[240]! / 1000)).toBe(870);
+    // Sin margen no hay más que el central.
+    expect(projectScenarios(1000, 0, 5, 0, 12).map((s) => s.key)).toEqual(["mid"]);
+  });
+
+  it("la retirada mensual es el porcentaje anual de la cartera, entre doce", () => {
+    expect(monthlyWithdrawal(600_000, 4)).toBeCloseTo(2000, 9);
+    expect(monthlyWithdrawal(600_000, 3.5)).toBeCloseTo(1750, 9);
+    expect(monthlyWithdrawal(-5, 4)).toBe(0);
   });
 });
