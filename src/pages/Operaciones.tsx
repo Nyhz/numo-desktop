@@ -85,6 +85,8 @@ export function Operaciones() {
     [rows],
   );
   const layout = useMemo(() => flowLayout(dots, since, d.today), [dots, since, d.today]);
+  /** Lo que entra y lo que sale en todo el periodo, con el tipo y la búsqueda elegidos. */
+  const totals = useMemo(() => layout.cols.reduce((t, c) => ({ in: t.in + c.inTotal, out: t.out + c.outTotal }), { in: 0, out: 0 }), [layout]);
 
   // Columna del gráfico elegida: la tabla (y lo que se exporta) se queda con sus operaciones.
   // El gráfico sigue entero. Al cambiar de periodo las columnas son otras y la elección se olvida.
@@ -186,7 +188,32 @@ export function Operaciones() {
         </div>
       )}
 
-      <Card title="Flujo de efectivo" note={`${layout.byType ? "cada tramo junta las operaciones de un tipo" : "cada tramo es una operación"}; su altura, el importe · pulsa una columna para ver solo sus operaciones`} aside={<span className="truncate text-ink">{hotRow && <>{describeHead(hotRow)} · <span className="priv">{eurSigned(hotRow.cashEur)}</span></>}</span>}>
+      <Card
+        title="Flujo de efectivo"
+        note={`${layout.byType ? "cada tramo junta las operaciones de un tipo" : "cada tramo es una operación"}; su altura, el importe · pulsa una columna para ver solo sus operaciones`}
+        aside={
+          // Lo que entra y sale en todo el periodo (con el tipo elegido); al pasar por una operación, esa operación.
+          hotRow ? (
+            <span className="truncate text-ink">
+              {describeHead(hotRow)} · <span className="priv">{eurSigned(hotRow.cashEur)}</span>
+            </span>
+          ) : (
+            dots.length > 0 && (
+              <span className="flex gap-[18px] whitespace-nowrap" title="Suma de todo el periodo, aunque elijas una columna">
+                <span>
+                  Entra <span className="priv font-semibold text-ink">{eurSigned(totals.in, 0)}</span>
+                </span>
+                <span>
+                  Sale <span className="priv font-semibold text-ink">{eurSigned(-totals.out, 0)}</span>
+                </span>
+                <span>
+                  Neto <span className="priv font-semibold" style={{ color: totals.in - totals.out >= 0 ? "var(--up)" : "var(--ink)" }}>{eurSigned(totals.in - totals.out, 0)}</span>
+                </span>
+              </span>
+            )
+          )
+        }
+      >
         {dots.length ? <FlowColumns dots={dots} from={since} to={d.today} hot={hot} onHover={setHot} picked={picked?.key ?? null} onPick={(key) => setPick(picked?.key === key ? null : { key, since })} /> : <div className="py-10 text-center text-mute">Ninguna operación mueve efectivo en este periodo.</div>}
         <div className="mt-3 flex flex-wrap gap-4 text-[12px] text-ink2">
           {LEGEND.map(([label, color]) => (
