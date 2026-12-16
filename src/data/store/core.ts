@@ -55,7 +55,7 @@ export type S = {
   progress: SyncProgress | null;
   /** Versión nueva de la app: si la hay, y cómo va su descarga. */
   update: UpdateState;
-  /** Animación de arranque: completa si hay precios que actualizar, corta si están al día. */
+  /** Animación de arranque: siempre la corta; los precios se actualizan detrás. «full» queda solo para probarla. */
   splash: { mode: "full" | "short"; phase: SplashPhase; from: number | null } | null;
   issues: SyncIssue[];
   info: AppInfo | null;

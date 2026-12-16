@@ -14,8 +14,9 @@ import { Logo } from "./Logo.tsx";
 //            el logo viaja a su sitio en el menú y la app entra          0,9 s
 //   Datos    se descubren el área y el aportado; la cifra cuenta         1,4 s
 //
-// Dos variantes: completa cuando hay precios que actualizar, y corta (sin Carga
-// ni Listo, con los demás tramos algo más breves) cuando la app se abrió hace poco.
+// Dos variantes: la corta (sin Carga ni Listo, con los demás tramos algo más breves),
+// que es la que se usa siempre al abrir, y la completa, que esperaba a los precios y
+// hoy solo se ve con ?splash=full. Los precios se actualizan detrás, sin bloquear.
 
 type Cues = { ready: number; flow: number; chart: number; data: number; end: number };
 const SHORT: Cues = { ready: 0, flow: 0.4, chart: 0.9, data: 1.7, end: 2.6 };
