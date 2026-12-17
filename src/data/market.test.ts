@@ -7,7 +7,9 @@ import {
   parseBinanceKlines,
   parseEcbCsv,
   parseBmePrices,
-  parseFundinfo,
+  parseFundinfoChart,
+  parseFundinfoCurrency,
+  parseFundinfoTitle,
   parseNasdaqHistory,
   parseXetraHistory,
   parseFtHistory,
@@ -196,7 +198,14 @@ describe("bolsas y fundinfo", () => {
       },
     },
   });
-  const fundinfo = JSON.stringify({ Total: 1, Data: [{ S: { OFST020000: "ES0146309002", OFST900016: "Fondo de Prueba", OFDY901035: "208.185300|2026-11-20|EUR" } }] });
+  // fundinfo como responde de verdad: el gráfico de la ficha (vacío si no tiene el ISIN),
+  // la ficha en JSON y la página, de la que sale el nombre.
+  const fundinfo = (url: string) =>
+    url.includes("/Charts/")
+      ? url.includes("ES0146309002") ? JSON.stringify([[Date.UTC(2026, 10, 20), 208.1853]]) : ""
+      : url.includes("/Fund/Data")
+        ? JSON.stringify({ Data: { S: { OFST020000: "ES0146309002", OFST010410: "EUR" } }, Message: "Information is only published by fund groups who are active members" })
+        : "<title>FONDO DE PRUEBA &amp; CIA | fundinfo</title>";
 
   it("lee las barras diarias de Deutsche Börse con su fecha", () => {
     expect(parseXetraHistory(xetra)).toEqual([
@@ -222,9 +231,17 @@ describe("bolsas y fundinfo", () => {
     expect(parseNasdaqHistory('{"data":null}')).toEqual([]);
   });
 
-  it("de fundinfo saca el valor liquidativo con su fecha de valoración, solo del ISIN pedido", () => {
-    expect(parseFundinfo(fundinfo, "ES0146309002")).toEqual({ price: 208.1853, date: "2026-11-20", currency: "EUR", name: "Fondo de Prueba" });
-    expect(() => parseFundinfo(fundinfo, "ES0000000000")).toThrow();
+  it("de fundinfo saca los valores liquidativos del gráfico, la divisa de la ficha y el nombre del título", () => {
+    expect(parseFundinfoChart("[[1795132800000,208.1853000],[1795046400000,207.5],[1795219200000,0]]")).toEqual([
+      ["2026-11-19", 207.5],
+      ["2026-11-20", 208.1853],
+    ]);
+    expect(parseFundinfoChart("")).toEqual([]);
+    expect(parseFundinfoCurrency(JSON.stringify({ Data: { S: { OFST020540: "eur", OFST010410: "USD" } } }))).toBe("EUR");
+    expect(parseFundinfoCurrency(JSON.stringify({ Data: { S: { OFST010410: "USD" } } }))).toBe("USD");
+    expect(parseFundinfoCurrency(JSON.stringify({ Data: null }))).toBeNull();
+    expect(parseFundinfoTitle("<title>GROUPAMA TRESORERIE - IC | fundinfo</title>")).toBe("GROUPAMA TRESORERIE - IC");
+    expect(parseFundinfoTitle("<title>Object moved</title>")).toBeNull();
   });
 
   it("en la ficha de FT toma la fecha del valor y no la de la página", () => {
@@ -269,7 +286,7 @@ describe("bolsas y fundinfo", () => {
       if (url.includes("deutsche-boerse")) throw new Error("HTTP 503");
       if (url.includes("bolsasymercados")) return bmeLast;
       if (url.includes("api.nasdaq.com")) return nasdaq;
-      if (url.includes("fundinfo.com")) return fundinfo;
+      if (url.includes("fundinfo.com")) return fundinfo(url);
       if (url.includes("finance.yahoo.com")) return yahoo("VWCE.DE", 165.04);
       throw new Error("inesperado: " + url);
     };
@@ -313,19 +330,38 @@ describe("bolsas y fundinfo", () => {
   });
 
   it("comprueba un fondo por ISIN antes de guardarlo", async () => {
-    const probe = await probeSource(async () => fundinfo, { priceSource: "fundinfo", symbol: null, isin: "ES0146309002", currency: "EUR" });
-    expect(probe).toMatchObject({ price: 208.1853, date: "2026-11-20", currency: "EUR", name: "Fondo de Prueba", kind: "fund" });
+    const probe = await probeSource(async (url) => fundinfo(url), { priceSource: "fundinfo", symbol: null, isin: "ES0146309002", currency: "EUR" });
+    expect(probe).toMatchObject({ price: 208.1853, date: "2026-11-20", currency: "EUR", name: "FONDO DE PRUEBA & CIA", kind: "fund" });
+    await expect(probeSource(async (url) => fundinfo(url), { priceSource: "fundinfo", symbol: null, isin: "ES0000000000", currency: "EUR" })).rejects.toThrow(/no tiene valor liquidativo/);
+  });
+
+  it("de un fondo nuevo baja el histórico de fundinfo desde antes de la primera compra, sin preguntar a FT", async () => {
+    const fund = asset("f", { priceSource: "fundinfo", isin: "ES0146309002", kind: "fund" });
+    const buy = { id: "t", date: "2026-11-05", type: "buy" as const, accountId: "c", assetId: "f", quantity: 1, price: 200, amount: null, currency: "EUR", fxRate: 1, fee: 0, feeCurrency: "EUR", taxSource: 0, taxHome: 0, toAccountId: null, toAssetId: null, toQuantity: null, note: "", createdAt: "" };
+    const day = (m: number, d: number) => Date.UTC(2026, m - 1, d);
+    const chart = JSON.stringify([[day(10, 1), 190], [day(10, 27), 199], [day(11, 5), 200], [day(11, 20), 208.1853]]);
+    const asked: string[] = [];
+    const { ops } = await syncMarket({ ...EMPTY_STATE, assets: [fund], txs: [buy] }, {}, async (url) => {
+      asked.push(url);
+      if (url.includes("/Charts/StockChartData?isin=ES0146309002&currency=EUR")) return chart;
+      throw new Error("inesperado: " + url);
+    }, true);
+    // (Si el último valor ya es viejo se mira además la ficha de FT, pero su histórico no hace falta.)
+    expect(asked.filter((u) => u.includes("fundinfo.com"))).toHaveLength(1);
+    expect(asked.some((u) => u.includes("historical"))).toBe(false);
+    // Como pasa con el resto de fuentes, se pide más de un año hacia atrás.
+    expect(ops.find((o) => o.op === "prices")).toMatchObject({ points: [["2026-10-01", 190], ["2026-10-27", 199], ["2026-11-05", 200], ["2026-11-20", 208.1853]] });
   });
 
   describe("una fuente caída", () => {
     const sheet = `<span class="mod-ui-data-list__label">Price (EUR)</span><span class="mod-ui-data-list__value">210.50</span><div>Data delayed, as of Nov 20 2026.</div>`;
     const funds = [asset("f2", { priceSource: "fundinfo", isin: "ES0000000001", kind: "fund" }), asset("f1", { priceSource: "fundinfo", isin: "ES0146309002", kind: "fund" })];
     const stored = { f1: [["2026-11-19", 212.2882]] as Array<[string, number]>, f2: [["2026-11-19", 9.5]] as Array<[string, number]> };
-    const run = async (fundinfoAnswer: () => string) => {
+    const run = async (fundinfoAnswer: (url: string) => string) => {
       const asked: string[] = [];
       const { ops } = await syncMarket({ ...EMPTY_STATE, assets: funds, prices: stored }, {}, async (url) => {
         asked.push(url.includes("fundinfo.com") ? "fundinfo" : "ft");
-        return url.includes("fundinfo.com") ? fundinfoAnswer() : sheet;
+        return url.includes("fundinfo.com") ? fundinfoAnswer(url) : sheet;
       }, true);
       const meta = Object.fromEntries(ops.flatMap((o) => (o.op === "meta" ? [[o.key, o.value]] : [])));
       return { asked, meta };
@@ -341,7 +377,7 @@ describe("bolsas y fundinfo", () => {
 
     it("un fallo de un solo activo no la da por caída", async () => {
       // f2 no está en fundinfo; f1 sí, y se le sigue preguntando.
-      const r = await run(() => fundinfo);
+      const r = await run(fundinfo);
       expect(r.asked.filter((x) => x === "fundinfo")).toHaveLength(2);
       expect(r.meta["failed:asset:f1"]).toBeUndefined();
     });
@@ -454,7 +490,7 @@ describe("bolsas y fundinfo", () => {
         const asked: string[] = [];
         const { ops } = await syncMarket({ ...EMPTY_STATE, assets: [fund], prices: { f: [["2026-11-19", 212.2882]] } }, {}, async (url) => {
           asked.push(url.includes("fundinfo.com") ? "fundinfo" : "ft");
-          return url.includes("fundinfo.com") ? fundinfo : sheet("Nov 27 2026");
+          return url.includes("fundinfo.com") ? fundinfo(url) : sheet("Nov 27 2026");
         }, true);
         return { asked, prices: ops.flatMap((o) => (o.op === "prices" ? [o.points] : [])) };
       };

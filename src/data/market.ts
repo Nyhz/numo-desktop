@@ -181,7 +181,7 @@ export async function ftPrices(get: Get, isin: string, currency: string, from: s
 const XETRA = "https://api.live.deutsche-boerse.com/v1";
 const BME = "https://apiweb.bolsasymercados.es/Market/v1/EQ";
 const NASDAQ = "https://api.nasdaq.com/api/quote";
-const FUNDINFO = "https://www.fundinfo.com/en/ES-priv/LandingPage/Data";
+const FUNDINFO = "https://www.fundinfo.com/en/ES-priv";
 
 /** Deutsche Börse (Xetra): barras diarias; la de hoy trae el último precio de la sesión. */
 export function parseXetraHistory(json: string): Point[] {
@@ -247,15 +247,35 @@ export async function nasdaqPrices(get: Get, ticker: string, from: string, today
   return stocks.length ? stocks : parseNasdaqHistory(await get(url("etf")));
 }
 
-/** fundinfo: último valor liquidativo de un fondo por ISIN, con su fecha de valoración. */
-export function parseFundinfo(json: string, isin: string): { price: number; date: string; currency: string; name: string | null } {
-  const d = JSON.parse(json) as { Data?: Array<{ S?: Record<string, string> }> };
-  const row = (d.Data ?? []).find((r) => r.S?.OFST020000 === isin);
-  const [price, date, currency] = (row?.S?.OFDY901035 ?? "").split("|");
-  if (!row || !(Number(price) > 0) || !isIsoDate(date ?? "")) throw new Error("fundinfo no tiene valor liquidativo para este ISIN");
-  return { price: Number(price), date: date!, currency: (currency ?? "").toUpperCase(), name: row.S?.OFST900016 ?? null };
+/**
+ * fundinfo: valores liquidativos diarios de un fondo por ISIN (unos tres años), los
+ * del gráfico de su ficha, en la divisa que se pida. (Su buscador, que daba solo el
+ * último valor, dejó de responder en diciembre de 2026.)
+ */
+export function parseFundinfoChart(body: string): Point[] {
+  if (!body.trim()) return [];
+  const d = JSON.parse(body) as unknown;
+  if (!Array.isArray(d)) return [];
+  return d
+    .filter((r): r is [number, number] => Array.isArray(r) && Number.isFinite(r[0]) && Number(r[1]) > 0)
+    .map(([t, v]) => [isoOf(Math.floor(t / 86_400_000)), Number(v)] as Point)
+    .sort((x, y) => x[0].localeCompare(y[0]));
 }
-export const fundinfoQuote = async (get: Get, isin: string) => parseFundinfo(await get(`${FUNDINFO}?skip=0&query=${encodeURIComponent(isin)}&orderdirection=`), isin);
+export async function fundinfoPrices(get: Get, isin: string, currency: string): Promise<Point[]> {
+  const pts = parseFundinfoChart(await get(`${FUNDINFO}/Charts/StockChartData?isin=${encodeURIComponent(isin)}&currency=${encodeURIComponent(currency)}&dataType=OFDY901035`));
+  if (!pts.length) throw new Error("fundinfo no tiene valor liquidativo para este ISIN");
+  return pts;
+}
+/** Divisa de un fondo según su ficha en fundinfo: la de la clase y, si no está, la del fondo. */
+export function parseFundinfoCurrency(json: string): string | null {
+  const S = (JSON.parse(json) as { Data?: { S?: Record<string, string> } | null }).Data?.S ?? {};
+  return (S.OFST020540 ?? S.OFST010410 ?? "").toUpperCase() || null;
+}
+/** Nombre de la clase, del título de su ficha («COBAS INTERNACIONAL CLASE D | fundinfo»). */
+export function parseFundinfoTitle(html: string): string | null {
+  const m = /<title>([^<|]+)\|\s*fundinfo/i.exec(html);
+  return m?.[1]?.trim().replace(/&amp;/g, "&") || null;
+}
 
 /** Un salto así entre dos cierres seguidos no es mercado: hay que mirar si hubo split. */
 export function splitSuspect(stored: Point[], incoming: Point[]): boolean {
@@ -413,8 +433,11 @@ export async function probeSource(get: Get, src: ProbeInput): Promise<Probe> {
     }
     case "fundinfo": {
       if (!src.isin) throw new Error("Falta el ISIN");
-      const q = await fundinfoQuote(get, src.isin);
-      return { price: q.price, date: q.date, currency: q.currency || src.currency, name: q.name, kind: "fund" };
+      const isin = encodeURIComponent(src.isin);
+      const currency = parseFundinfoCurrency(await get(`${FUNDINFO}/Fund/Data?OFST020000=${isin}`)) ?? src.currency;
+      const last = lastOf(await fundinfoPrices(get, src.isin, currency), "fundinfo");
+      const name = await get(`${FUNDINFO}/Fund/${isin}`).then(parseFundinfoTitle, () => null);
+      return { price: last[1], date: last[0], currency, name, kind: "fund" };
     }
     case "binance": {
       if (!src.symbol) throw new Error("Falta el par, por ejemplo ETHEUR");
@@ -748,22 +771,16 @@ export async function syncMarket(
         else if (src === "bme") pts = await bmePrices(get, id, from, today);
         else if (src === "nasdaq") pts = await nasdaqPrices(get, id, from, today);
         else {
-          const q = await fundinfoQuote(get, id);
-          if (q.currency && q.currency !== a.currency) throw new Error(`fundinfo lo da en ${q.currency}, no en ${a.currency}`);
-          pts = [[q.date, q.price]];
-          // fundinfo solo da el último valor: lo que falte de histórico se pide a FT, si lo tiene.
-          if (!have || have.max < addDays(q.date, -7)) {
-            try {
-              pts = [...(await ftPrices(get, id, a.currency, have ? have.max : from, today)).filter(([d]) => d < q.date), ...pts];
-            } catch {
-              // Sin histórico se conserva al menos el valor de hoy (y se reintenta otro día, abajo).
-            }
-          } else if (have.min > addDays(first, 3) && !fresh(meta, `backfill:asset:${a.id}`, false, 86_400_000)) {
-            // Lo guardado no llega a la primera operación (FT no respondió el primer día):
-            // se vuelve a pedir lo de antes, como mucho una vez al día.
+          const all = await fundinfoPrices(get, id, a.currency);
+          // Si lo guardado no llega a la primera operación, se toma también lo anterior.
+          const short = !have || have.min > addDays(first, 3);
+          pts = all.filter(([d]) => d >= (short ? addDays(first < floor ? first : floor, -10) : from));
+          // fundinfo da unos tres años: lo que falte de antes se pide a FT, como mucho una vez al día.
+          const oldest = pts[0]?.[0] ?? today;
+          if (short && oldest > addDays(first, 3) && !fresh(meta, `backfill:asset:${a.id}`, false, 86_400_000)) {
             ops.push({ op: "meta", key: `backfill:asset:${a.id}`, value: stamp() });
             try {
-              pts = [...(await ftPrices(get, id, a.currency, addDays(first, -10), have.min)).filter(([d]) => d < have.min), ...pts];
+              pts = [...(await ftPrices(get, id, a.currency, addDays(first, -10), oldest)).filter(([d]) => d < oldest), ...pts];
             } catch {
               // Mañana se vuelve a probar.
             }
