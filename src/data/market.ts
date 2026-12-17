@@ -178,7 +178,7 @@ export async function ftPrices(get: Get, isin: string, currency: string, from: s
 // No son APIs documentadas: son los servicios que usan sus páginas. Por eso cada
 // activo tiene además un respaldo (Yahoo) por si la bolsa cambia algo.
 
-const XETRA = "https://api.boerse-frankfurt.de/v1";
+const XETRA = "https://api.live.deutsche-boerse.com/v1";
 const BME = "https://apiweb.bolsasymercados.es/Market/v1/EQ";
 const NASDAQ = "https://api.nasdaq.com/api/quote";
 const FUNDINFO = "https://www.fundinfo.com/en/ES-priv/LandingPage/Data";
@@ -560,11 +560,13 @@ export async function syncMarket(
   const today = todayIso();
   const stamp = () => new Date().toISOString();
   let got = false;
-  // Avance para la pantalla de carga: qué activo se está pidiendo y cuántos van.
+  // Avance para la pantalla de carga: cuántos activos han terminado y cuál se está pidiendo.
   const assets = tracked(state, held);
   const total = dueAssets(state, meta, force, held).length;
+  let started = 0;
   let done = 0;
-  const begin = (name: string) => onProgress?.({ name, done: Math.min(++done, total), total: Math.max(total, done) });
+  let current = "";
+  const report = () => onProgress?.({ name: current, done: Math.min(done, total), total: Math.max(total, started) });
   // Cada activo recuerda su último fallo para que se vea cuál no se está actualizando.
   const failed = (id: string, why: string) => ops.push({ op: "meta", key: `failed:asset:${id}`, value: JSON.stringify({ at: stamp(), message: why }) });
   const fetched = (id: string) => {
@@ -608,9 +610,30 @@ export async function syncMarket(
   }
 
   // ── Cotizaciones ──
-  // En serie; el núcleo nativo deja un hueco entre peticiones porque Yahoo
-  // bloquea las ráfagas. (Aquí no se usan temporizadores: la interfaz los
-  // congela cuando la ventana no está a la vista.)
+  // Cada fuente tiene su cola: sus activos van uno tras otro (las webs bloquean las
+  // ráfagas y el núcleo nativo deja además un hueco entre dos peticiones al mismo
+  // servidor), pero las colas van a la vez: una fuente lenta no hace esperar a las
+  // demás. (Aquí no se usan temporizadores: la interfaz los congela cuando la
+  // ventana no está a la vista.)
+  type A = AppState["assets"][number];
+  const lane = async (list: A[], one: (a: A, begin: (name: string) => void) => Promise<void>) => {
+    for (const a of list) {
+      let began = false;
+      try {
+        await one(a, (name) => {
+          began = true;
+          started++;
+          current = name;
+          report();
+        });
+      } finally {
+        if (began) {
+          done++;
+          report();
+        }
+      }
+    }
+  };
   const firstByAsset = new Map<string, string>();
   for (const t of state.txs) {
     for (const id of [t.assetId, t.toAssetId]) {
@@ -618,8 +641,8 @@ export async function syncMarket(
     }
   }
   let limited = false;
-  for (const a of assets) {
-    if (a.priceSource !== "yahoo" || !a.symbol) continue;
+  const yahooLane = lane(assets, async (a, begin) => {
+    if (a.priceSource !== "yahoo" || !a.symbol) return;
     const first = firstByAsset.get(a.id) ?? today;
     const need = addDays(first < floor ? first : floor, -10);
     const have = span(state.prices[a.id]);
@@ -627,11 +650,11 @@ export async function syncMarket(
     // ahí y Yahoo no tiene nada anterior (un valor que salió a bolsa después).
     const askedFrom = meta[`fullfrom:asset:${a.id}`];
     const covers = !!have && (have.min <= addDays(need, 10) || (!!askedFrom && askedFrom <= addDays(need, 10)));
-    if (covers && fresh(meta, `fetched:asset:${a.id}`, force)) continue;
+    if (covers && fresh(meta, `fetched:asset:${a.id}`, force)) return;
     if (limited) {
       // Tras un bloqueo no se insiste, pero queda anotado qué se quedó sin actualizar.
       failed(a.id, YAHOO_LIMIT);
-      continue;
+      return;
     }
     begin(a.name);
     try {
@@ -664,17 +687,17 @@ export async function syncMarket(
         issues.push({ what: "Yahoo Finance", message: `${YAHOO_LIMIT}. Se conservan los últimos precios guardados; vuelve a intentarlo en unos minutos.` });
         failed(a.id, YAHOO_LIMIT);
         limited = true;
-        continue;
+        return;
       }
       issues.push({ what: a.name, message: msg });
       failed(a.id, msg);
     }
-  }
+  });
 
   // ── Fondos por ISIN en Financial Times ──
-  for (const a of assets) {
-    if (a.priceSource !== "ft" || !a.isin) continue;
-    if (fresh(meta, `fetched:asset:${a.id}`, force)) continue;
+  const ftLane = lane(assets, async (a, begin) => {
+    if (a.priceSource !== "ft" || !a.isin) return;
+    if (fresh(meta, `fetched:asset:${a.id}`, force)) return;
     const have = span(state.prices[a.id]);
     // Solo se pide histórico si falta más de una semana; lo normal es un valor liquidativo al día.
     const first = firstByAsset.get(a.id) ?? today;
@@ -690,157 +713,164 @@ export async function syncMarket(
       issues.push({ what: a.name, message: message(e) });
       failed(a.id, message(e));
     }
-  }
+  });
 
   // ── Bolsas y fundinfo: fuente principal y, si falla, respaldo ──
-  for (const a of assets) {
-    const src = a.priceSource;
-    if (src !== "xetra" && src !== "bme" && src !== "nasdaq" && src !== "fundinfo") continue;
-    const id = src === "nasdaq" ? a.symbol : a.isin;
-    if (!id) continue;
-    const stored = state.prices[a.id] ?? [];
-    const have = span(stored);
-    if (have && fresh(meta, `fetched:asset:${a.id}`, force)) continue;
-    const first = firstByAsset.get(a.id) ?? today;
-    const from = have ? addDays(have.max, -7) : addDays(first < floor ? first : floor, -10);
-    let pts: Point[] = [];
-    let via: string | null = null;
-    let why = "";
-    begin(a.name);
-    // Cada bolsa cotiza en su divisa: un activo en otra se valoraría mal sin que se notara.
-    const fixed = src === "xetra" || src === "bme" ? "EUR" : src === "nasdaq" ? "USD" : null;
-    if (fixed && a.currency !== fixed) {
-      const why = `${PRIMARY_NAME[src]} cotiza en ${fixed} y el activo está en ${a.currency}: corrige la divisa del activo o su fuente`;
-      issues.push({ what: a.name, message: why });
-      failed(a.id, why);
-      continue;
-    }
-    try {
-      if (src === "xetra") pts = await xetraPrices(get, id, from, today);
-      else if (src === "bme") pts = await bmePrices(get, id, from, today);
-      else if (src === "nasdaq") pts = await nasdaqPrices(get, id, from, today);
-      else {
-        const q = await fundinfoQuote(get, id);
-        if (q.currency && q.currency !== a.currency) throw new Error(`fundinfo lo da en ${q.currency}, no en ${a.currency}`);
-        pts = [[q.date, q.price]];
-        // fundinfo solo da el último valor: lo que falte de histórico se pide a FT, si lo tiene.
-        if (!have || have.max < addDays(q.date, -7)) {
-          try {
-            pts = [...(await ftPrices(get, id, a.currency, have ? have.max : from, today)).filter(([d]) => d < q.date), ...pts];
-          } catch {
-            // Sin histórico se conserva al menos el valor de hoy (y se reintenta otro día, abajo).
-          }
-        } else if (have.min > addDays(first, 3) && !fresh(meta, `backfill:asset:${a.id}`, false, 86_400_000)) {
-          // Lo guardado no llega a la primera operación (FT no respondió el primer día):
-          // se vuelve a pedir lo de antes, como mucho una vez al día.
-          ops.push({ op: "meta", key: `backfill:asset:${a.id}`, value: stamp() });
-          try {
-            pts = [...(await ftPrices(get, id, a.currency, addDays(first, -10), have.min)).filter(([d]) => d < have.min), ...pts];
-          } catch {
-            // Mañana se vuelve a probar.
-          }
-        }
+  // Si la fuente está caída (no contesta, o contesta con error a cualquier cosa), en
+  // esta actualización ya no se le pregunta por el resto de sus activos: van directos
+  // al respaldo, con el mismo motivo.
+  const sourceDown = (msg: string) => /^(HTTP (?!404)\d{3}|Sin conexión|Sin respuesta)/.test(msg);
+  const exchangeLane = (src: "xetra" | "bme" | "nasdaq" | "fundinfo") => {
+    let down: string | null = null;
+    return lane(assets.filter((a) => a.priceSource === src), async (a, begin) => {
+      const id = src === "nasdaq" ? a.symbol : a.isin;
+      if (!id) return;
+      const stored = state.prices[a.id] ?? [];
+      const have = span(stored);
+      if (have && fresh(meta, `fetched:asset:${a.id}`, force)) return;
+      const first = firstByAsset.get(a.id) ?? today;
+      const from = have ? addDays(have.max, -7) : addDays(first < floor ? first : floor, -10);
+      let pts: Point[] = [];
+      let via: string | null = null;
+      let why = "";
+      begin(a.name);
+      // Cada bolsa cotiza en su divisa: un activo en otra se valoraría mal sin que se notara.
+      const fixed = src === "xetra" || src === "bme" ? "EUR" : src === "nasdaq" ? "USD" : null;
+      if (fixed && a.currency !== fixed) {
+        const why = `${PRIMARY_NAME[src]} cotiza en ${fixed} y el activo está en ${a.currency}: corrige la divisa del activo o su fuente`;
+        issues.push({ what: a.name, message: why });
+        failed(a.id, why);
+        return;
       }
-      if (!pts.length) throw new Error("no devuelve precios");
-    } catch (e) {
-      why = `${PRIMARY_NAME[src]}: ${message(e)}`;
-      pts = [];
       try {
-        if (src === "fundinfo") {
-          pts = await ftPrices(get, id, a.currency, have ? null : from, today);
-          via = "Financial Times";
-        } else if (a.symbol && !limited) {
-          const q = await yahooChart(get, a.symbol, from, today);
-          if (q.currency && q.currency !== a.currency) throw new Error(`el respaldo (${a.symbol}) cotiza en ${q.currency}, no en ${a.currency}`);
-          pts = q.points;
-          via = "Yahoo Finance";
+        if (down) throw new Error(down);
+        if (src === "xetra") pts = await xetraPrices(get, id, from, today);
+        else if (src === "bme") pts = await bmePrices(get, id, from, today);
+        else if (src === "nasdaq") pts = await nasdaqPrices(get, id, from, today);
+        else {
+          const q = await fundinfoQuote(get, id);
+          if (q.currency && q.currency !== a.currency) throw new Error(`fundinfo lo da en ${q.currency}, no en ${a.currency}`);
+          pts = [[q.date, q.price]];
+          // fundinfo solo da el último valor: lo que falte de histórico se pide a FT, si lo tiene.
+          if (!have || have.max < addDays(q.date, -7)) {
+            try {
+              pts = [...(await ftPrices(get, id, a.currency, have ? have.max : from, today)).filter(([d]) => d < q.date), ...pts];
+            } catch {
+              // Sin histórico se conserva al menos el valor de hoy (y se reintenta otro día, abajo).
+            }
+          } else if (have.min > addDays(first, 3) && !fresh(meta, `backfill:asset:${a.id}`, false, 86_400_000)) {
+            // Lo guardado no llega a la primera operación (FT no respondió el primer día):
+            // se vuelve a pedir lo de antes, como mucho una vez al día.
+            ops.push({ op: "meta", key: `backfill:asset:${a.id}`, value: stamp() });
+            try {
+              pts = [...(await ftPrices(get, id, a.currency, addDays(first, -10), have.min)).filter(([d]) => d < have.min), ...pts];
+            } catch {
+              // Mañana se vuelve a probar.
+            }
+          }
         }
-      } catch (e2) {
-        if (message(e2).includes("429")) limited = true;
-        why += ` · respaldo: ${message(e2)}`;
-      }
-    }
-    if (!pts.length) {
-      issues.push({ what: a.name, message: why });
-      failed(a.id, why);
-      continue;
-    }
-    // La fuente responde, pero con retraso: ya hay sesiones cerradas después de su
-    // último precio (Nasdaq tardó días en publicar los cierres tras Acción de Gracias).
-    // Se pregunta también al respaldo y de él se toma solo lo posterior. Si el respaldo
-    // no responde o no tiene nada más nuevo, se sigue con lo de la fuente, sin aviso.
-    const last = pts[pts.length - 1]![0];
-    if (!via && sourceBehind(a, last, today)) {
-      try {
-        let newer: Point[] = [];
-        let backup = "";
-        if (src === "fundinfo") {
-          newer = await ftPrices(get, id, a.currency, null, today);
-          backup = "Financial Times";
-        } else if (a.symbol && !limited) {
-          const q = await yahooChart(get, a.symbol, last, today);
-          if (!q.currency || q.currency === a.currency) newer = q.points;
-          backup = "Yahoo Finance";
-        }
-        newer = newer.filter(([d]) => d > last && d <= today);
-        if (newer.length) {
-          pts = [...pts, ...newer];
-          via = backup;
-          why = `${PRIMARY_NAME[src]}: va con retraso, su último precio es del ${+last.slice(8, 10)}/${+last.slice(5, 7)}`;
-        }
+        if (!pts.length) throw new Error("no devuelve precios");
       } catch (e) {
-        if (message(e).includes("429")) limited = true;
-      }
-    }
-    // Las bolsas dan el histórico ya ajustado por los splits (en unidades de hoy).
-    // Por eso: (1) en la primera descarga no se ve ningún salto, y los splits hay que
-    // pedirlos aparte para ajustar las unidades de las operaciones antiguas; y (2) si
-    // una actualización cruza un split, solo lo que ya estaba guardado está en las
-    // unidades de antes: lo recién descargado ya viene ajustado y no se toca.
-    if (a.kind !== "fund") {
-      const known = state.splits[a.id] ?? [];
-      if (!have) {
-        if (a.symbol && !limited) {
-          try {
-            const all = mergeSplits(known, (await yahooChart(get, a.symbol, addDays(first < floor ? first : floor, -10), today)).splits);
-            if (all.length > known.length) ops.push({ op: "splits", assetId: a.id, points: all });
-          } catch (e) {
-            if (message(e).includes("429")) limited = true;
-            issues.push({ what: a.name, message: "No se han podido comprobar sus splits. Si ha tenido alguno desde tu primera compra, las unidades no cuadrarán." });
-          }
-        } else if (!a.symbol) {
-          issues.push({ what: a.name, message: "Sin símbolo de Yahoo no se pueden comprobar sus splits. Añádelo en el activo si ha tenido alguno desde tu primera compra." });
-        }
-      } else if (splitSuspect(stored, pts)) {
+        if (!down && sourceDown(message(e))) down = message(e);
+        why = `${PRIMARY_NAME[src]}: ${message(e)}`;
+        pts = [];
         try {
-          if (!a.symbol || limited) throw new Error("sin símbolo");
-          const all = mergeSplits(known, (await yahooChart(get, a.symbol, from, today)).splits);
-          const added = all.filter((sp) => !known.some((k) => k[0] === sp[0]));
-          if (!added.length) throw new Error("sin split");
-          const firstNew = pts[0]![0];
-          let old = stored.filter(([d]) => d < firstNew);
-          for (const [date, ratio] of added) old = rescaleBefore(old, date, ratio);
-          ops.push({ op: "splits", assetId: a.id, points: all });
-          ops.push({ op: "prices", assetId: a.id, points: [...old, ...pts], replace: true });
-          pts = [];
-        } catch {
-          issues.push({ what: a.name, message: "El precio ha dado un salto que parece un split y no se ha podido confirmar. Revisa el activo." });
+          if (src === "fundinfo") {
+            pts = await ftPrices(get, id, a.currency, have ? null : from, today);
+            via = "Financial Times";
+          } else if (a.symbol && !limited) {
+            const q = await yahooChart(get, a.symbol, from, today);
+            if (q.currency && q.currency !== a.currency) throw new Error(`el respaldo (${a.symbol}) cotiza en ${q.currency}, no en ${a.currency}`);
+            pts = q.points;
+            via = "Yahoo Finance";
+          }
+        } catch (e2) {
+          if (message(e2).includes("429")) limited = true;
+          why += ` · respaldo: ${message(e2)}`;
         }
       }
-    }
-    if (pts.length) ops.push({ op: "prices", assetId: a.id, points: pts });
-    fetched(a.id);
-    // Queda anotado si el precio vino del respaldo, para que se vea en Activos.
-    const note = via ? JSON.stringify({ at: stamp(), source: via, message: why }) : "";
-    if (note || meta[`backup:asset:${a.id}`]) ops.push({ op: "meta", key: `backup:asset:${a.id}`, value: note });
-    if (via) issues.push({ what: a.name, message: `${why}. Se ha usado el respaldo (${via}).` });
-  }
+      if (!pts.length) {
+        issues.push({ what: a.name, message: why });
+        failed(a.id, why);
+        return;
+      }
+      // La fuente responde, pero con retraso: ya hay sesiones cerradas después de su
+      // último precio (Nasdaq tardó días en publicar los cierres tras Acción de Gracias).
+      // Se pregunta también al respaldo y de él se toma solo lo posterior. Si el respaldo
+      // no responde o no tiene nada más nuevo, se sigue con lo de la fuente, sin aviso.
+      const last = pts[pts.length - 1]![0];
+      if (!via && sourceBehind(a, last, today)) {
+        try {
+          let newer: Point[] = [];
+          let backup = "";
+          if (src === "fundinfo") {
+            newer = await ftPrices(get, id, a.currency, null, today);
+            backup = "Financial Times";
+          } else if (a.symbol && !limited) {
+            const q = await yahooChart(get, a.symbol, last, today);
+            if (!q.currency || q.currency === a.currency) newer = q.points;
+            backup = "Yahoo Finance";
+          }
+          newer = newer.filter(([d]) => d > last && d <= today);
+          if (newer.length) {
+            pts = [...pts, ...newer];
+            via = backup;
+            why = `${PRIMARY_NAME[src]}: va con retraso, su último precio es del ${+last.slice(8, 10)}/${+last.slice(5, 7)}`;
+          }
+        } catch (e) {
+          if (message(e).includes("429")) limited = true;
+        }
+      }
+      // Las bolsas dan el histórico ya ajustado por los splits (en unidades de hoy).
+      // Por eso: (1) en la primera descarga no se ve ningún salto, y los splits hay que
+      // pedirlos aparte para ajustar las unidades de las operaciones antiguas; y (2) si
+      // una actualización cruza un split, solo lo que ya estaba guardado está en las
+      // unidades de antes: lo recién descargado ya viene ajustado y no se toca.
+      if (a.kind !== "fund") {
+        const known = state.splits[a.id] ?? [];
+        if (!have) {
+          if (a.symbol && !limited) {
+            try {
+              const all = mergeSplits(known, (await yahooChart(get, a.symbol, addDays(first < floor ? first : floor, -10), today)).splits);
+              if (all.length > known.length) ops.push({ op: "splits", assetId: a.id, points: all });
+            } catch (e) {
+              if (message(e).includes("429")) limited = true;
+              issues.push({ what: a.name, message: "No se han podido comprobar sus splits. Si ha tenido alguno desde tu primera compra, las unidades no cuadrarán." });
+            }
+          } else if (!a.symbol) {
+            issues.push({ what: a.name, message: "Sin símbolo de Yahoo no se pueden comprobar sus splits. Añádelo en el activo si ha tenido alguno desde tu primera compra." });
+          }
+        } else if (splitSuspect(stored, pts)) {
+          try {
+            if (!a.symbol || limited) throw new Error("sin símbolo");
+            const all = mergeSplits(known, (await yahooChart(get, a.symbol, from, today)).splits);
+            const added = all.filter((sp) => !known.some((k) => k[0] === sp[0]));
+            if (!added.length) throw new Error("sin split");
+            const firstNew = pts[0]![0];
+            let old = stored.filter(([d]) => d < firstNew);
+            for (const [date, ratio] of added) old = rescaleBefore(old, date, ratio);
+            ops.push({ op: "splits", assetId: a.id, points: all });
+            ops.push({ op: "prices", assetId: a.id, points: [...old, ...pts], replace: true });
+            pts = [];
+          } catch {
+            issues.push({ what: a.name, message: "El precio ha dado un salto que parece un split y no se ha podido confirmar. Revisa el activo." });
+          }
+        }
+      }
+      if (pts.length) ops.push({ op: "prices", assetId: a.id, points: pts });
+      fetched(a.id);
+      // Queda anotado si el precio vino del respaldo, para que se vea en Activos.
+      const note = via ? JSON.stringify({ at: stamp(), source: via, message: why }) : "";
+      if (note || meta[`backup:asset:${a.id}`]) ops.push({ op: "meta", key: `backup:asset:${a.id}`, value: note });
+      if (via) issues.push({ what: a.name, message: `${why}. Se ha usado el respaldo (${via}).` });
+    });
+  };
 
   // ── Binance: criptomonedas ──
-  for (const a of assets) {
-    if (a.priceSource !== "binance" || !a.symbol) continue;
+  const binanceLane = lane(assets, async (a, begin) => {
+    if (a.priceSource !== "binance" || !a.symbol) return;
     const have = span(state.prices[a.id]);
-    if (have && fresh(meta, `fetched:asset:${a.id}`, force)) continue;
+    if (have && fresh(meta, `fetched:asset:${a.id}`, force)) return;
     begin(a.name);
     try {
       ops.push({ op: "prices", assetId: a.id, points: await binancePrices(get, a.symbol, have ? addDays(have.max, -3) : addDays(firstByAsset.get(a.id) ?? floor, -10), today) });
@@ -849,29 +879,34 @@ export async function syncMarket(
       issues.push({ what: a.name, message: message(e) });
       failed(a.id, message(e));
     }
-  }
+  });
 
   // ── Indexa Capital: una consulta sirve para todos sus activos ──
   const indexa = assets.filter((a) => a.priceSource === "indexa" && !(state.prices[a.id]?.length && fresh(meta, `fetched:asset:${a.id}`, force)));
-  if (indexa.length) {
+  const indexaLane = (async () => {
+    if (!indexa.length) return;
+    let quotes: IndexaQuote[];
     try {
-      const quotes = await indexaQuotes(get);
-      for (const a of indexa) {
-        begin(a.name);
-        try {
-          const q = pickIndexa(quotes, a.symbol);
-          ops.push({ op: "prices", assetId: a.id, points: [[q.date, q.price]] });
-          fetched(a.id);
-        } catch (e) {
-          issues.push({ what: a.name, message: message(e) });
-          failed(a.id, message(e));
-        }
-      }
+      quotes = await indexaQuotes(get);
     } catch (e) {
       issues.push({ what: "Indexa Capital", message: message(e) });
       for (const a of indexa) failed(a.id, message(e));
+      return;
     }
-  }
+    await lane(indexa, async (a, begin) => {
+      begin(a.name);
+      try {
+        const q = pickIndexa(quotes, a.symbol);
+        ops.push({ op: "prices", assetId: a.id, points: [[q.date, q.price]] });
+        fetched(a.id);
+      } catch (e) {
+        issues.push({ what: a.name, message: message(e) });
+        failed(a.id, message(e));
+      }
+    });
+  })();
+
+  await Promise.all([yahooLane, ftLane, exchangeLane("xetra"), exchangeLane("bme"), exchangeLane("nasdaq"), exchangeLane("fundinfo"), binanceLane, indexaLane]);
 
   // Solo cuenta como actualización si de verdad se descargó algo.
   if (got) ops.push({ op: "meta", key: "lastSync", value: stamp() });

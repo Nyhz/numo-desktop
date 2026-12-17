@@ -193,7 +193,8 @@ fn only_market_hosts_are_reachable() {
     assert!(check_url("https://query1.finance.yahoo.com/v8/finance/chart/AAPL").is_ok());
     assert!(check_url("https://data-api.ecb.europa.eu/service/data/EXR").is_ok());
     assert!(check_url("https://markets.ft.com/data/funds/tearsheet/summary?s=X").is_ok());
-    assert!(check_url("https://api.boerse-frankfurt.de/v1/tradingview/history?symbol=XETR:X").is_ok());
+    assert!(check_url("https://api.live.deutsche-boerse.com/v1/tradingview/history?symbol=XETR:X").is_ok());
+    assert!(check_url("https://live.deutsche-boerse.com/main.js").is_err(), "su web solo la lee el núcleo, para la firma");
     assert!(check_url("https://apiweb.bolsasymercados.es/Market/v1/EQ/LastHistoricalSharesPrices?isin=X").is_ok());
     assert!(check_url("https://api.nasdaq.com/api/quote/GOOG/historical").is_ok());
     assert!(check_url("https://www.fundinfo.com/en/ES-priv/LandingPage/Data?query=X").is_ok());
@@ -317,13 +318,31 @@ fn a_backup_replaces_the_data_but_keeps_this_devices_keys() {
 }
 
 #[test]
-fn yahoo_requests_are_spaced() {
-    let first = reserve_yahoo_slot();
-    let second = reserve_yahoo_slot();
-    let third = reserve_yahoo_slot();
+fn requests_are_spaced_per_server() {
+    let first = reserve_slot("query1.finance.yahoo.com");
+    let second = reserve_slot("query2.finance.yahoo.com");
+    let third = reserve_slot("query1.finance.yahoo.com");
+    let other = reserve_slot("api.nasdaq.com");
     assert!(first < Duration::from_millis(50));
-    assert!(second > Duration::from_millis(250) && second <= YAHOO_GAP);
+    assert!(second > Duration::from_millis(250) && second <= REQUEST_GAP, "los dos servidores de Yahoo comparten turno");
     assert!(third > second);
+    assert!(other < Duration::from_millis(50), "otro servidor no espera a Yahoo");
+}
+
+#[test]
+fn boerse_requests_are_signed_like_its_website() {
+    // Valores calculados aparte con la misma receta que usa su web (MD5).
+    let url = "https://api.live.deutsche-boerse.com/v1/tradingview/history?symbol=XETR:DE0007164600&resolution=1D&from=1&to=2";
+    let [date, trace, security] = boerse_headers(url, "af5a8d16eb5dc49f8a72b26fd9185475c7a", 1_797_541_509);
+    assert_eq!(date, ("Client-Date", "2026-12-17T21:05:09Z".to_owned()));
+    assert_eq!(trace, ("X-Client-TraceId", "af41f2bd4b3d974260523113bfe9a797".to_owned()));
+    assert_eq!(security, ("X-Security", "b5527cfcf4db1baaf3bf0e6d08e05d52".to_owned()));
+
+    let html = r#"<script src="runtime.94cb.js"></script><script src="main.6af399b03258f995.js" type="module"></script>"#;
+    assert_eq!(boerse_main_script(html), Some("main.6af399b03258f995.js"));
+    assert_eq!(boerse_main_script(r#"<script src="main.../../x.js?">"#), None);
+    assert_eq!(boerse_salt_in(r#"production:!0,tracing:{salt:"af5a8d16eb5dc49f8a72b26fd9185475c7a"},x"#), Some("af5a8d16eb5dc49f8a72b26fd9185475c7a"));
+    assert_eq!(boerse_salt_in(r#"tracing:{salt:"a\"b"}"#), None);
 }
 
 #[test]

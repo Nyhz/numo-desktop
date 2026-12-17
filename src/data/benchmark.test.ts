@@ -77,7 +77,7 @@ describe("syncBenchmark", () => {
       .map((d) => [d, 100 + (dayNum(d) % 97) / 4]);
   const metaOf = (ops: Op[]): Meta => Object.fromEntries(ops.flatMap((o) => (o.op === "meta" ? [[o.key, o.value]] : [])));
   const stored = (ops: Op[]) => parseBenchmark(metaOf(ops)[BENCH_KEY]);
-  const isXetra = (url: string) => url.startsWith("https://api.boerse-frankfurt.de/") && url.includes(`XETR:${BENCHMARK.isin}`);
+  const isXetra = (url: string) => url.startsWith("https://api.live.deutsche-boerse.com/") && url.includes(`XETR:${BENCHMARK.isin}`);
   const isYahoo = (url: string) => url.startsWith(`https://query1.finance.yahoo.com/v8/finance/chart/${BENCHMARK.symbol}?`);
   const yahoo = (rows: Point[], currency = "EUR") =>
     JSON.stringify({ chart: { error: null, result: [{ meta: { currency, symbol: BENCHMARK.symbol, gmtoffset: 3600 }, timestamp: rows.map(([d]) => bar(d) + 8 * 3600), indicators: { quote: [{ close: rows.map(([, v]) => v) }] } }] } });

@@ -266,7 +266,7 @@ describe("bolsas y fundinfo", () => {
       prices: { m: [["2026-11-20", 0.868]] as Array<[string, number]>, f: [["2026-11-19", 212.2882]] as Array<[string, number]> },
     };
     const get = async (url: string) => {
-      if (url.includes("boerse-frankfurt")) throw new Error("HTTP 503");
+      if (url.includes("deutsche-boerse")) throw new Error("HTTP 503");
       if (url.includes("bolsasymercados")) return bmeLast;
       if (url.includes("api.nasdaq.com")) return nasdaq;
       if (url.includes("fundinfo.com")) return fundinfo;
@@ -315,6 +315,66 @@ describe("bolsas y fundinfo", () => {
   it("comprueba un fondo por ISIN antes de guardarlo", async () => {
     const probe = await probeSource(async () => fundinfo, { priceSource: "fundinfo", symbol: null, isin: "ES0146309002", currency: "EUR" });
     expect(probe).toMatchObject({ price: 208.1853, date: "2026-11-20", currency: "EUR", name: "Fondo de Prueba", kind: "fund" });
+  });
+
+  describe("una fuente caída", () => {
+    const sheet = `<span class="mod-ui-data-list__label">Price (EUR)</span><span class="mod-ui-data-list__value">210.50</span><div>Data delayed, as of Nov 20 2026.</div>`;
+    const funds = [asset("f2", { priceSource: "fundinfo", isin: "ES0000000001", kind: "fund" }), asset("f1", { priceSource: "fundinfo", isin: "ES0146309002", kind: "fund" })];
+    const stored = { f1: [["2026-11-19", 212.2882]] as Array<[string, number]>, f2: [["2026-11-19", 9.5]] as Array<[string, number]> };
+    const run = async (fundinfoAnswer: () => string) => {
+      const asked: string[] = [];
+      const { ops } = await syncMarket({ ...EMPTY_STATE, assets: funds, prices: stored }, {}, async (url) => {
+        asked.push(url.includes("fundinfo.com") ? "fundinfo" : "ft");
+        return url.includes("fundinfo.com") ? fundinfoAnswer() : sheet;
+      }, true);
+      const meta = Object.fromEntries(ops.flatMap((o) => (o.op === "meta" ? [[o.key, o.value]] : [])));
+      return { asked, meta };
+    };
+
+    it("no se le vuelve a preguntar en la misma actualización: el resto va directo al respaldo", async () => {
+      const r = await run(() => {
+        throw new Error("HTTP 400");
+      });
+      expect(r.asked).toEqual(["fundinfo", "ft", "ft"]);
+      for (const id of ["f1", "f2"]) expect(JSON.parse(r.meta[`backup:asset:${id}`]!)).toMatchObject({ source: "Financial Times", message: "fundinfo: HTTP 400" });
+    });
+
+    it("un fallo de un solo activo no la da por caída", async () => {
+      // f2 no está en fundinfo; f1 sí, y se le sigue preguntando.
+      const r = await run(() => fundinfo);
+      expect(r.asked.filter((x) => x === "fundinfo")).toHaveLength(2);
+      expect(r.meta["failed:asset:f1"]).toBeUndefined();
+    });
+  });
+
+  it("cada fuente va en su propia cola: una lenta no hace esperar a las demás", async () => {
+    const state = {
+      ...EMPTY_STATE,
+      assets: [asset("x", { isin: "IE00BK5BQT80" }), asset("u", { priceSource: "nasdaq", symbol: "GOOG", currency: "USD", kind: "stock" })],
+      prices: { x: [["2026-11-20", 160]] as Array<[string, number]>, u: [["2026-11-20", 1264]] as Array<[string, number]> },
+    };
+    let nasdaqAsked!: () => void;
+    const waiting = new Promise<void>((resolve) => (nasdaqAsked = resolve));
+    const progress: Array<{ done: number; total: number }> = [];
+    const { ops } = await syncMarket(
+      state,
+      {},
+      async (url) => {
+        // Deutsche Börse no contesta hasta que se ha preguntado a Nasdaq: en serie, esto no acabaría.
+        if (url.includes("deutsche-boerse")) return waiting.then(() => xetra);
+        if (url.includes("api.nasdaq.com")) {
+          nasdaqAsked();
+          return nasdaq;
+        }
+        throw new Error("sin BCE en la prueba");
+      },
+      true,
+      ({ done, total }) => progress.push({ done, total }),
+    );
+    expect(ops.filter((o) => o.op === "prices").map((o) => o.op === "prices" && o.assetId).sort()).toEqual(["u", "x"]);
+    // El avance cuenta los terminados, no los empezados.
+    expect(progress[0]).toEqual({ done: 0, total: 2 });
+    expect(progress.at(-1)).toEqual({ done: 2, total: 2 });
   });
 
   describe("una fuente que responde con retraso", () => {
